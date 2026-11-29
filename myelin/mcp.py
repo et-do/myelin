@@ -421,7 +421,9 @@ def do_decay_sweep() -> dict[str, Any]:
     """Prune stale memories."""
     hc = _get_hippocampus()
     metadata = hc.get_all_metadata()
-    stale_ids = find_stale(metadata)
+    # Pinned memories (thalamic relay) never decay.
+    pinned_ids = {p["memory_id"] for p in _get_thalamus().get_pinned()}
+    stale_ids = find_stale(metadata, exclude_ids=pinned_ids)
     if stale_ids:
         count = hc.forget_batch(stale_ids)
         valid_ids = {m["id"] for m in metadata} - set(stale_ids)

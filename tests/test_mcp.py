@@ -453,3 +453,62 @@ class TestAgentNamespace:
         stored_id = result["id"]
         results = do_recall("deployment pipeline ArgoCD GitOps")
         assert any(r["id"] == stored_id for r in results)
+
+
+def _backdate(memory_id: str, days: int) -> None:
+    """Rewrite a memory's last_accessed so it looks idle for *days*."""
+    from datetime import UTC, datetime, timedelta
+
+    from myelin.mcp import _get_hippocampus
+
+    coll = _get_hippocampus()._collection
+    meta = dict(coll.get(ids=[memory_id], include=["metadatas"])["metadatas"][0])
+    meta["last_accessed"] = (datetime.now(UTC) - timedelta(days=days)).isoformat()
+    coll.update(ids=[memory_id], metadatas=[meta])
+
+
+class TestRecallCorrectnessRegressions:
+    """Bugs found in the November 2026 review — each failed before its fix."""
+
+    def test_pinned_memory_survives_decay_sweep(self) -> None:
+        from myelin.mcp import do_pin
+
+        pinned = do_store("The database password rotates every ninety days.")
+        unpinned = do_store("Lunch on Friday was at the noodle place downtown.")
+        do_pin(pinned["id"])
+        _backdate(pinned["id"], 400)
+        _backdate(unpinned["id"], 400)
+
+        result = do_decay_sweep()
+
+        assert result == {"pruned": 1, "remaining": 1}
+        assert do_status()["pinned_count"] == 1
+
+    def test_recall_returns_many_results_from_one_scope(self) -> None:
+        facts = [
+            "Auth tokens are JWTs signed with RS256 that expire after fifteen minutes.",
+            "Refresh tokens are rotated on every use and stored hashed in Postgres.",
+            "The login endpoint is rate-limited to five attempts per minute per IP.",
+            "Password hashing uses argon2id with a memory cost of 64 MiB.",
+            "Session cookies are HttpOnly, Secure, and SameSite=Lax.",
+            "OAuth login supports Google and GitHub through the PKCE flow.",
+        ]
+        for fact in facts:
+            do_store(fact, project="web", scope="auth")
+
+        assert len(do_recall("how does auth work", n_results=5)) == 5
+        assert len(do_recall("how does auth work", n_results=5, scope="auth")) == 5
+
+    def test_relative_date_query_with_date_tagged_memory(self) -> None:
+        from datetime import UTC, datetime, timedelta
+
+        tag = (datetime.now(UTC) - timedelta(days=3)).strftime("%Y/%m/%d (%a) 10:00")
+        stored = do_store(
+            "We agreed to migrate billing to Stripe and retire the old invoicer.",
+            tags=tag,
+        )
+
+        # do_recall passes an aware reference date; session dates are naive.
+        results = do_recall("what did we decide about billing 3 days ago")
+
+        assert [r["id"] for r in results] == [stored["id"]]

@@ -21,9 +21,9 @@ Every bug fix lands with a regression test that fails before the fix.
 - [x] Drop the `.gitignore` rule for the tracked `benchmarks/longmemeval/cache.py`; ignore `.benchmarks/`
 
 ### 2. `fix/recall-correctness` — affects every user
-- [ ] Recall returns at most one result per `scope` (lateral inhibition keyed on scope; 6 stored with `scope="auth"`, asked for 5, got 1) — key on `parent_id`
-- [ ] "N days ago" query raises `TypeError` (naive vs aware datetime) when a result carries a date tag
-- [ ] Pinned memories are pruned by the decay sweep (MCP `decay_sweep` and `myelin decay`)
+- [x] Recall returns at most one result per `scope` (lateral inhibition keyed on scope; 6 stored with `scope="auth"`, asked for 5, got 1) — key on `parent_id`
+- [x] "N days ago" query raises `TypeError` (naive vs aware datetime) when a result carries a date tag
+- [x] Pinned memories are pruned by the decay sweep (MCP `decay_sweep` and `myelin decay`)
 
 ### 3. `fix/forget-and-chunking`
 - [ ] `forget` reports "forgotten" for an ID that does not exist
@@ -59,6 +59,7 @@ Every bug fix lands with a regression test that fails before the fix.
 - [ ] mypy in pre-commit; type-check `benchmarks/`
 - [ ] Dependabot (pip + actions)
 - [ ] Fix the unclosed-SQLite `ResourceWarning`s in the test run
+- [ ] Stop tests reaching the Hugging Face Hub on model load (intermittent `client has been closed` errors under xdist); share one embedder per session or run offline
 - [ ] Add `CLAUDE.md`
 
 ### 9. `deps/upgrade`

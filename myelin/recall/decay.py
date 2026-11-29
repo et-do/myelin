@@ -23,8 +23,12 @@ def find_stale(
     max_idle_days: int | None = None,
     min_access_count: int | None = None,
     max_idle_days_absolute: int | None = None,
+    exclude_ids: set[str] | None = None,
 ) -> list[str]:
-    """Return IDs of memories that should be pruned."""
+    """Return IDs of memories that should be pruned.
+
+    Entries whose IDs are in *exclude_ids* (pinned memories) never decay.
+    """
     max_days = max_idle_days if max_idle_days is not None else settings.max_idle_days
     min_count = (
         min_access_count if min_access_count is not None else settings.min_access_count
@@ -37,7 +41,10 @@ def find_stale(
     now = datetime.now(UTC)
     stale_ids: list[str] = []
 
+    exclude = exclude_ids or set()
     for entry in metadata_list:
+        if entry["id"] in exclude:
+            continue
         raw_last = entry.get("last_accessed")
         if not raw_last:
             continue  # corrupted row — skip rather than crash
