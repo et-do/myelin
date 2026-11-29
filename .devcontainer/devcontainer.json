@@ -5,11 +5,17 @@
         "ghcr.io/devcontainers-extra/features/uv:1": {},
         "ghcr.io/devcontainers/features/github-cli:1": {}
     },
-    // Named volume for .venv so host venv doesn't conflict with container Linux venv
+    // Named volume for .venv so host venv doesn't conflict with container Linux venv.
+    // Named volume for ~/.claude so Claude Code sessions, memory and login survive rebuilds.
     "mounts": [
-        "source=${localWorkspaceFolderBasename}-venv,target=${containerWorkspaceFolder}/.venv,type=volume"
+        "source=${localWorkspaceFolderBasename}-venv,target=${containerWorkspaceFolder}/.venv,type=volume",
+        "source=${localWorkspaceFolderBasename}-claude,target=/home/vscode/.claude,type=volume"
     ],
-    "postCreateCommand": "sudo chown vscode:vscode .venv && UV_LINK_MODE=copy uv sync --extra dev && uv run pre-commit install",
+    // Keeps .claude.json inside the persisted volume instead of the home directory
+    "containerEnv": {
+        "CLAUDE_CONFIG_DIR": "/home/vscode/.claude"
+    },
+    "postCreateCommand": "sudo chown vscode:vscode .venv /home/vscode/.claude && UV_LINK_MODE=copy uv sync --extra dev && uv run pre-commit install",
     // Forward host OPENAI_API_KEY into the container (used by benchmark evaluation)
     "remoteEnv": {
         "HF_TOKEN": "${localEnv:HF_TOKEN}",
@@ -29,7 +35,9 @@
                 "github.vscode-github-actions",
                 "MichaelErmer.vsex-chromadb-viewer",
                 "bierner.markdown-preview-github-styles",
-                "bierner.github-markdown-preview"
+                "bierner.github-markdown-preview",
+                "Anthropic.claude-code",
+                "Google.google-antigravity"
             ],
             "settings": {
                 "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",

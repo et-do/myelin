@@ -187,9 +187,12 @@ benchmarks/longmemeval/eval_kit/
 benchmarks/longmemeval/cache/
 benchmarks/locomo/data/
 benchmarks/regression/baseline/**/*_results.json
-benchmarks/longmemeval/cache.py
 benchmarks/perf/
+.benchmarks/
 # Test artifact protection
 # ChromaDB data leaking out of tmp dirs during bad mocks
 chroma.sqlite3
 /benchmarks/locomo/output
+
+# Local backup of Claude Code state (sessions, memory) — never commit
+.claude-backup/
