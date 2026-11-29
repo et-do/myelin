@@ -62,6 +62,27 @@ def _matches_where(meta: dict[str, Any], where: dict[str, Any]) -> bool:
     return True
 
 
+def _session_key(result: RecallResult) -> str:
+    """Identity of the stored memory a result belongs to.
+
+    All chunks of one ``store()`` call share a ``parent_id``.  Diversity and
+    evidence aggregation group on that — never on ``scope``, which in real
+    use is a broad domain label ("auth") shared by many unrelated memories.
+    """
+    return result.memory.metadata.parent_id or result.memory.id
+
+
+def _naive_utc(dt: datetime) -> datetime:
+    """Drop tzinfo (converting to UTC first) so dates compare with session dates.
+
+    ``parse_session_date`` returns naive datetimes; callers such as the MCP
+    server pass an aware ``datetime.now(UTC)``.
+    """
+    if dt.tzinfo is None:
+        return dt
+    return dt.astimezone(UTC).replace(tzinfo=None)
+
+
 class Hippocampus:
     """Vector-based episodic memory store backed by ChromaDB."""
 
@@ -351,6 +372,8 @@ class Hippocampus:
         # context that the caller must supply.
         if reference_date is None and has_relative_temporal_expression(query):
             reference_date = datetime.now(UTC)
+        if reference_date is not None:
+            reference_date = _naive_utc(reference_date)
 
         n = min(
             n_results or self._settings.default_n_results,
@@ -481,9 +504,9 @@ class Hippocampus:
         # of contributing chunks (logarithmic to avoid over-weighting).
         agg_boost = self._settings.session_aggregation_boost
         if agg_boost > 0 and len(recall_results) > 1:
-            session_chunks: dict[str | None, list[RecallResult]] = {}
+            session_chunks: dict[str, list[RecallResult]] = {}
             for r in recall_results:
-                key = r.memory.metadata.scope or r.memory.metadata.parent_id
+                key = _session_key(r)
                 session_chunks.setdefault(key, []).append(r)
             for chunks in session_chunks.values():
                 if len(chunks) > 1:
@@ -521,10 +544,10 @@ class Hippocampus:
         # merging can reunite chunks from the same session across probes.
         lat_k = self._settings.lateral_k
         if lat_k > 0:
-            scope_counts: dict[str | None, int] = {}
+            scope_counts: dict[str, int] = {}
             inhibited: list[RecallResult] = []
             for r in recall_results:
-                key = r.memory.metadata.scope or r.memory.metadata.parent_id
+                key = _session_key(r)
                 count = scope_counts.get(key, 0)
                 if count < lat_k:
                     inhibited.append(r)
@@ -839,15 +862,14 @@ class Hippocampus:
         # scoring.  This ensures the CE evaluates the full candidate pool;
         # diversity constraints then prune the CE-ranked list so different
         # sessions get representation in the final results.
-        # Group by scope when set; fall back to parent_id so that
-        # production use without explicit scopes still gets diversity
-        # across storage sessions instead of collapsing to None.
+        # Grouped by stored memory (parent_id): at most lateral_k chunks
+        # of the same memory, so one long document cannot fill the results.
         lat_k = self._settings.lateral_k
         if lat_k > 0:
-            scope_counts: dict[str | None, int] = {}
+            scope_counts: dict[str, int] = {}
             inhibited: list[RecallResult] = []
             for r in recall_results:
-                key = r.memory.metadata.scope or r.memory.metadata.parent_id
+                key = _session_key(r)
                 count = scope_counts.get(key, 0)
                 if count < lat_k:
                     inhibited.append(r)

@@ -318,11 +318,16 @@ def cmd_stats(args: argparse.Namespace) -> None:
 
 def cmd_decay(_args: argparse.Namespace) -> None:
     from .recall import find_stale
-    from .store import Hippocampus
+    from .store import Hippocampus, ThalamicBuffer
 
     hc = Hippocampus()
     metadata = hc.get_all_metadata()
-    stale_ids = find_stale(metadata)
+    thalamus = ThalamicBuffer(cfg=settings)
+    try:
+        pinned_ids = {p["memory_id"] for p in thalamus.get_pinned()}
+    finally:
+        thalamus.close()
+    stale_ids = find_stale(metadata, exclude_ids=pinned_ids)
     if stale_ids:
         count = hc.forget_batch(stale_ids)
         print(f"Pruned {count} stale memories.")

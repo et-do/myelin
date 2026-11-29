@@ -156,3 +156,17 @@ class TestFindLru:
     def test_all_excluded_returns_empty(self) -> None:
         meta = [self._meta("a", 10), self._meta("b", 20)]
         assert find_lru(meta, 5, exclude_ids={"a", "b"}) == []
+
+
+def test_find_stale_skips_excluded_ids() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from myelin.recall.decay import find_stale
+
+    old = (datetime.now(UTC) - timedelta(days=400)).isoformat()
+    entries = [
+        {"id": "pinned", "last_accessed": old, "access_count": 0},
+        {"id": "plain", "last_accessed": old, "access_count": 0},
+    ]
+
+    assert find_stale(entries, exclude_ids={"pinned"}) == ["plain"]
