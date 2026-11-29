@@ -26,10 +26,10 @@ Every bug fix lands with a regression test that fails before the fix.
 - [x] Pinned memories are pruned by the decay sweep (MCP `decay_sweep` and `myelin decay`)
 
 ### 3. `fix/forget-and-chunking`
-- [ ] `forget` reports "forgotten" for an ID that does not exist
-- [ ] `forget`, decay and cap eviction leave gists behind in the summary index
-- [ ] `forget` on a chunked memory removes only the one chunk ID it is given
-- [ ] A long single paragraph is never chunked (6,692 chars → 1 segment); add a sentence/size fallback split
+- [x] `forget` reports "forgotten" for an ID that does not exist
+- [x] `forget`, decay and cap eviction leave gists behind in the summary index
+- [x] `forget` on a chunked memory removes only the one chunk ID it is given
+- [x] A long single paragraph is never chunked (6,692 chars → 1 segment); add a sentence/size fallback split
 
 ### 4. `fix/agent-isolation`
 - [ ] **Decision needed:** what an empty `agent_id` means on recall (proposed: shared namespace only)
@@ -41,10 +41,11 @@ Every bug fix lands with a regression test that fails before the fix.
 ### 5. `fix/temporal-production`
 - [ ] `session_date` is only set from a `YYYY/MM/DD` tag (benchmark format); derive it from `created_at` so temporal boost and recency work for ordinary memories
 - [ ] Parse "yesterday", "last week", "last month"
-- [ ] Check that MCP `initialize` is not blocked by model warm-up on a cold start (lifespan awaits it; changelog says fire-and-forget)
+- [ ] MCP `initialize` blocks on model warm-up: a live stdio session took 84 s to initialize (machine under load, Windows-mounted repo). Return from the lifespan immediately and warm up in the background
 
 ### 6. `test/production-eval`
 - [ ] Production-shaped eval: memories stored through `do_store` with domain scopes, several agents, no date tags; wired into the regression gate
+- [ ] A single conversation turn longer than `chunk_max_chars` is still stored as one chunk (tail not embedded); splitting it changes benchmark inputs, so measure before and after
 - [ ] Larger smoke sample (currently 2 LongMemEval questions per category, so one flip moves a category 50 points)
 - [ ] Benchmarks store through a public API instead of `hc._collection.add()` (see "Benchmark parity" below)
 
@@ -59,6 +60,7 @@ Every bug fix lands with a regression test that fails before the fix.
 - [ ] mypy in pre-commit; type-check `benchmarks/`
 - [ ] Dependabot (pip + actions)
 - [ ] Fix the unclosed-SQLite `ResourceWarning`s in the test run
+- [ ] Speed up the unit suite (~7–9 min for 650 tests): most tests load the embedding model again; share one per session
 - [ ] Stop tests reaching the Hugging Face Hub on model load (intermittent `client has been closed` errors under xdist); share one embedder per session or run offline
 - [ ] Add `CLAUDE.md`
 

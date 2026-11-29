@@ -882,48 +882,62 @@ class Hippocampus:
     # Forget
     # ------------------------------------------------------------------
 
-    def _delete_memory_by_parent_id(self, parent_id: str) -> None:
-        """Delete all chunks and gists belonging to parent_id.
+    def _delete_chunks(self, ids: list[str]) -> int:
+        """Delete chunks by ID, along with gists that no longer describe anything.
 
-        Caller must hold self._lock.  Used by the upsert path to purge the
-        old memory before writing the replacement.
+        Caller must hold self._lock.  A per-chunk gist goes with its chunk; a
+        memory-level gist goes once the last chunk of that memory is gone.
+        Returns the number of chunks that existed and were deleted.
         """
-        # Retrieve all chunk IDs that share this parent_id
-        result = self._collection.get(
-            where={"parent_id": parent_id},
-            include=[],  # IDs only
+        if not ids:
+            return 0
+        found = self._collection.get(ids=ids, include=["metadatas"])
+        found_ids: list[str] = found["ids"]
+        if not found_ids:
+            return 0
+        parent_ids = {
+            str(meta.get("parent_id") or mid)
+            for mid, meta in zip(found_ids, found["metadatas"] or [])
+        }
+        self._collection.delete(ids=found_ids)
+        survivors = self._collection.get(
+            where={"parent_id": {"$in": sorted(parent_ids)}},
+            include=["metadatas"],
         )
-        chunk_ids: list[str] = result["ids"] if result["ids"] else []
+        surviving_parents = {
+            str(meta.get("parent_id")) for meta in survivors["metadatas"] or []
+        }
+        orphaned = {*found_ids, *(parent_ids - surviving_parents)}
+        self._summaries.delete_many(sorted(orphaned))
+        return len(found_ids)
 
-        if chunk_ids:
-            self._collection.delete(ids=chunk_ids)
+    def _delete_memory_by_parent_id(self, parent_id: str) -> None:
+        """Delete every chunk and gist of one stored memory.
 
-        # Delete the session-level gist and any per-chunk gists
-        gist_ids = [f"summary_{parent_id}"] + [
-            f"summary_{cid}" for cid in chunk_ids if cid != parent_id
-        ]
-        try:
-            self._summaries._collection.delete(ids=gist_ids)
-        except Exception:
-            pass  # Gist deletion is best-effort; chunks are already gone
+        Caller must hold self._lock.
+        """
+        chunks = self._collection.get(where={"parent_id": parent_id}, include=[])
+        self._delete_chunks(chunks["ids"])
 
     def forget(self, memory_id: str) -> bool:
-        """Remove a memory by ID."""
+        """Remove a memory by ID — all of its chunks, not just the one named.
+
+        Returns False when no memory has that ID.
+        """
         with self._lock:
-            try:
-                self._collection.delete(ids=[memory_id])
-                return True
-            except Exception:
-                logger.warning("Failed to forget memory %s", memory_id, exc_info=True)
+            hit = self._collection.get(ids=[memory_id], include=["metadatas"])
+            if not hit["ids"]:
                 return False
+            metas = hit["metadatas"] or [{}]
+            parent_id = str(metas[0].get("parent_id") or memory_id)
+            siblings = self._collection.get(where={"parent_id": parent_id}, include=[])
+            self._delete_chunks(list({memory_id, *siblings["ids"]}))
+            return True
 
     def forget_batch(self, memory_ids: list[str]) -> int:
-        """Remove multiple memories. Returns count deleted."""
-        if not memory_ids:
-            return 0
+        """Remove individual chunks by ID (decay, eviction). Returns count deleted."""
         with self._lock:
-            self._collection.delete(ids=memory_ids)
-            return len(memory_ids)
+            return self._delete_chunks(memory_ids)
 
     # ------------------------------------------------------------------
     # Inspection

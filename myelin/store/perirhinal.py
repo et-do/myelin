@@ -250,12 +250,10 @@ class SummaryIndex:
                 out.append((pid, 1.0 - dist))
         return out
 
-    def delete(self, parent_id: str) -> None:
-        """Delete the summary entry for a parent_id, if it exists."""
-        try:
-            self._collection.delete(ids=[f"summary_{parent_id}"])
-        except Exception:
-            pass  # ChromaDB silently ignores missing IDs; protect against edge cases
+    def delete_many(self, parent_ids: list[str]) -> None:
+        """Delete the summary entries for these IDs; missing ones are ignored."""
+        if parent_ids:
+            self._collection.delete(ids=[f"summary_{pid}" for pid in parent_ids])
 
     def count(self) -> int:
         return int(self._collection.count())

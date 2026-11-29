@@ -152,4 +152,4 @@ class TestSummaryIndexDelete:
         client = chromadb.Client()
         embedder = SentenceTransformer("all-MiniLM-L6-v2")
         idx = SummaryIndex(client, embedder, collection_name="test_del_noexist")
-        idx.delete("does-not-exist")  # must not raise
+        idx.delete_many(["does-not-exist"])  # must not raise

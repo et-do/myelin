@@ -98,10 +98,17 @@ class TestChunkText:
         assert chunk_text("   \n\n   ") == []
 
     def test_single_long_paragraph(self) -> None:
-        text = "word " * 500  # ~2500 chars in one paragraph
+        text = "word " * 500  # ~2500 chars, no paragraph or sentence breaks
         chunks = chunk_text(text, max_chars=500, overlap_chars=100)
-        # With no paragraph breaks, falls back to single chunk
-        assert len(chunks) >= 1
+        assert len(chunks) > 1
+        assert all(len(c) <= 500 for c in chunks)
+
+    def test_long_paragraph_splits_at_sentence_ends(self) -> None:
+        sentences = [f"Sentence number {i} describes one fact." for i in range(40)]
+        chunks = chunk_text(" ".join(sentences), max_chars=300, overlap_chars=0)
+        assert all(len(c) <= 300 for c in chunks)
+        assert all(c.endswith(".") for c in chunks)
+        assert " ".join(chunks) == " ".join(sentences)
 
 
 class TestChunkAutoDetect:

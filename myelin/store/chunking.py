@@ -145,13 +145,47 @@ def chunk_conversation(
     return chunks
 
 
+def _split_long_paragraph(para: str, max_chars: int) -> list[str]:
+    """Break a paragraph at sentence ends (else at spaces) to fit max_chars."""
+    if len(para) <= max_chars:
+        return [para]
+    pieces: list[str] = []
+    current = ""
+    for sentence in re.split(r"(?<=[.!?])\s+", para):
+        while len(sentence) > max_chars:  # no sentence end to break at
+            cut = sentence.rfind(" ", 0, max_chars)
+            cut = cut if cut > 0 else max_chars
+            if current:
+                pieces.append(current)
+                current = ""
+            pieces.append(sentence[:cut])
+            sentence = sentence[cut:].lstrip()
+        if current and len(current) + 1 + len(sentence) > max_chars:
+            pieces.append(current)
+            current = sentence
+        else:
+            current = f"{current} {sentence}" if current else sentence
+    if current:
+        pieces.append(current)
+    return pieces
+
+
 def chunk_text(
     text: str,
     max_chars: int = _DEFAULT_MAX_CHARS,
     overlap_chars: int = _DEFAULT_OVERLAP_CHARS,
 ) -> list[str]:
-    """Split text into overlapping segments at paragraph boundaries."""
-    paragraphs = re.split(r"\n\s*\n", text)
+    """Split text into overlapping segments at paragraph boundaries.
+
+    A paragraph longer than the budget is broken at sentence ends first, so
+    no segment outgrows the embedding model's window.
+    """
+    budget = max(max_chars - overlap_chars, 1)
+    paragraphs = [
+        piece
+        for para in re.split(r"\n\s*\n", text)
+        for piece in _split_long_paragraph(para.strip(), budget)
+    ]
 
     chunks: list[str] = []
     current = ""

@@ -105,6 +105,12 @@ class TestRecall:
         assert meta[0]["access_count"] >= 1
 
 
+_LONG_PROSE = " ".join(
+    f"Tenant {i} batches ingestion events and flushes every {i + 3} seconds."
+    for i in range(60)
+)
+
+
 class TestForget:
     def test_forgets_by_id(self, hippocampus: Hippocampus) -> None:
         memory = hippocampus.store("Something to forget eventually")
@@ -115,10 +121,42 @@ class TestForget:
         assert ok
         assert hippocampus.count() == 0
 
-    def test_forget_nonexistent_returns_true(self, hippocampus: Hippocampus) -> None:
-        # ChromaDB delete on missing IDs doesn't raise
-        ok = hippocampus.forget("nonexistent_id")
-        assert ok
+    def test_forget_nonexistent_returns_false(self, hippocampus: Hippocampus) -> None:
+        assert hippocampus.forget("nonexistent_id") is False
+
+    def test_forget_removes_gist(self, hippocampus: Hippocampus) -> None:
+        memory = hippocampus.store("The release checklist needs a full regression run.")
+        assert memory is not None
+        assert hippocampus._summaries.count() == 1
+
+        hippocampus.forget(memory.id)
+
+        assert hippocampus._summaries.count() == 0
+
+    def test_forget_removes_every_chunk_of_a_long_memory(
+        self, hippocampus: Hippocampus
+    ) -> None:
+        memory = hippocampus.store(_LONG_PROSE)
+        assert memory is not None
+        assert hippocampus.count() > 1
+
+        assert hippocampus.forget(memory.id)
+
+        assert hippocampus.count() == 0
+        assert hippocampus._summaries.count() == 0
+
+    def test_forget_batch_keeps_memory_gist_while_chunks_remain(
+        self, hippocampus: Hippocampus
+    ) -> None:
+        first = hippocampus.store(_LONG_PROSE)
+        assert first is not None
+        chunks = hippocampus.count()
+        gists = hippocampus._summaries.count()  # one per chunk + one for the memory
+
+        assert hippocampus.forget_batch([first.id, "nonexistent_id"]) == 1
+
+        assert hippocampus.count() == chunks - 1
+        assert hippocampus._summaries.count() == gists - 1
 
     def test_forget_batch(self, hippocampus: Hippocampus) -> None:
         m1 = hippocampus.store("First thing to remember for a while")

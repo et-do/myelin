@@ -186,6 +186,9 @@ class TestDoForget:
         status = do_status()
         assert status["memory_count"] == 0
 
+    def test_forget_unknown_id_reports_not_found(self) -> None:
+        assert do_forget("does-not-exist")["status"] == "not_found"
+
 
 class TestDoDecaySweep:
     def test_sweep_on_empty_store(self) -> None:
