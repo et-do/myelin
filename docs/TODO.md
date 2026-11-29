@@ -4,6 +4,71 @@
 
 ---
 
+## Work plan — in order, one branch per item
+
+From the November 2026 repo review. Each branch is squash-merged to `main` via PR.
+Every bug fix lands with a regression test that fails before the fix.
+
+### 0. Environment (no branch)
+- [ ] Push all branches, then move the working copy from the Windows drive to the WSL filesystem (fresh clone, copy `.env` and benchmark data across)
+- [ ] Merge the open 0.3.1 release PR (ships the stale reranker import fix)
+- [ ] Delete local leftovers: `.claude-backup/`, `dist/`, merged branches `feat/graph-ui` and `docs/release-please-config`, stash on `feat/core-unit-tests`
+
+### 1. `chore/repo-housekeeping`
+- [x] Persist `~/.claude` across devcontainer rebuilds (named volume + `CLAUDE_CONFIG_DIR`)
+- [x] Commit `devcontainer-lock.json`
+- [x] Single TODO: root `TODO.md` folded into this file
+- [x] Drop the `.gitignore` rule for the tracked `benchmarks/longmemeval/cache.py`; ignore `.benchmarks/`
+
+### 2. `fix/recall-correctness` — affects every user
+- [ ] Recall returns at most one result per `scope` (lateral inhibition keyed on scope; 6 stored with `scope="auth"`, asked for 5, got 1) — key on `parent_id`
+- [ ] "N days ago" query raises `TypeError` (naive vs aware datetime) when a result carries a date tag
+- [ ] Pinned memories are pruned by the decay sweep (MCP `decay_sweep` and `myelin decay`)
+
+### 3. `fix/forget-and-chunking`
+- [ ] `forget` reports "forgotten" for an ID that does not exist
+- [ ] `forget`, decay and cap eviction leave gists behind in the summary index
+- [ ] `forget` on a chunked memory removes only the one chunk ID it is given
+- [ ] A long single paragraph is never chunked (6,692 chars → 1 segment); add a sentence/size fallback split
+
+### 4. `fix/agent-isolation`
+- [ ] **Decision needed:** what an empty `agent_id` means on recall (proposed: shared namespace only)
+- [ ] Duplicate check is global: agent B's store is rejected against agent A's memory, and `overwrite=True` deletes A's memory — scope the check to the same `agent_id`
+- [ ] Recall with no `agent_id` returns every agent's memories, contradicting the tool docstring
+- [ ] Temporal search path ignores agent/project/scope filters
+- [ ] Pinned memories are injected into every recall regardless of agent/project filter
+
+### 5. `fix/temporal-production`
+- [ ] `session_date` is only set from a `YYYY/MM/DD` tag (benchmark format); derive it from `created_at` so temporal boost and recency work for ordinary memories
+- [ ] Parse "yesterday", "last week", "last month"
+- [ ] Check that MCP `initialize` is not blocked by model warm-up on a cold start (lifespan awaits it; changelog says fire-and-forget)
+
+### 6. `test/production-eval`
+- [ ] Production-shaped eval: memories stored through `do_store` with domain scopes, several agents, no date tags; wired into the regression gate
+- [ ] Larger smoke sample (currently 2 LongMemEval questions per category, so one flip moves a category 50 points)
+- [ ] Benchmarks store through a public API instead of `hc._collection.add()` (see "Benchmark parity" below)
+
+### 7. `refactor/memory-engine`
+- [ ] Extract one engine class owning hippocampus, Hebbian tracker, thalamus and semantic network; MCP, CLI, UI and benchmarks become thin clients (today the engine is module globals in `mcp.py` and the CLI builds a bare `Hippocampus()`)
+- [ ] Split the ~530-line recall into named stages that record each score contribution (delivers the "Recall audit trail" item below and a real `debug-recall`)
+- [ ] Name the inline constants (`n * 3`, `min_weight=0.3`, `alpha * 0.5`, …) as settings
+
+### 8. `ci/hardening`
+- [ ] Test matrix for Python 3.11 / 3.12 / 3.13
+- [ ] Coverage floor (`--cov-fail-under`, currently 84%)
+- [ ] mypy in pre-commit; type-check `benchmarks/`
+- [ ] Dependabot (pip + actions)
+- [ ] Fix the unclosed-SQLite `ResourceWarning`s in the test run
+- [ ] Add `CLAUDE.md`
+
+### 9. `deps/upgrade`
+- [ ] Refresh `uv.lock` (7 months stale)
+- [ ] `mcp` 1.27 → 2.x as its own PR; then `huggingface-hub` 2.x and `mypy` 2.x
+
+After this, resume the roadmap below.
+
+---
+
 ## P1 — Active work
 
 ### Background worker (async hot path)
@@ -83,3 +148,10 @@ Worker infrastructure exists; these operations still block store/recall:
 - [ ] ONNX runtime for bi-encoder (2-3× faster on CPU)
 - [ ] INT8 quantized cross-encoder
 - [ ] Shared memory model weights across server restarts (mmap)
+
+### Integrations
+- [ ] Obsidian import: end-to-end CLI test with a real vault; deduplication when re-importing an exported vault; map `[[wikilink]]` backlinks to `parent_id` or `scope`
+- [ ] Logseq integration (same markdown format, slightly different graph conventions)
+- [ ] GraphML / DOT export from neocortex for Gephi / yEd
+- [ ] `get_graph` MCP tool — return entity graph as JSON for agent-side visualisation
+- [ ] Obsidian plugin — live sync instead of periodic export
