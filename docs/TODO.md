@@ -31,6 +31,10 @@ Every bug fix lands with a regression test that fails before the fix.
 - [x] `forget` on a chunked memory removes only the one chunk ID it is given
 - [x] A long single paragraph is never chunked (6,692 chars → 1 segment); add a sentence/size fallback split
 
+### 3b. `fix/startup-warmup` — found by running a live MCP session
+- [x] MCP `initialize` took ~26 s on an idle machine (19 s importing torch/sentence-transformers/chromadb, 7 s model warm-up). Heavy imports are now deferred and warm-up runs on a background thread: handshake is 2 s; the first tool call waits for the models
+- [ ] Follow-up: `myelin/store/__init__.py` eagerly imports `Hippocampus`, so importing any `myelin.store.*` or `myelin.integrations.*` module loads the ML stack (hits every CLI command). Fix in `refactor/memory-engine`
+
 ### 4. `fix/agent-isolation`
 - [ ] **Decision needed:** what an empty `agent_id` means on recall (proposed: shared namespace only)
 - [ ] Duplicate check is global: agent B's store is rejected against agent A's memory, and `overwrite=True` deletes A's memory — scope the check to the same `agent_id`
@@ -41,7 +45,6 @@ Every bug fix lands with a regression test that fails before the fix.
 ### 5. `fix/temporal-production`
 - [ ] `session_date` is only set from a `YYYY/MM/DD` tag (benchmark format); derive it from `created_at` so temporal boost and recency work for ordinary memories
 - [ ] Parse "yesterday", "last week", "last month"
-- [ ] MCP `initialize` blocks on model warm-up: a live stdio session took 84 s to initialize (machine under load, Windows-mounted repo). Return from the lifespan immediately and warm up in the background
 
 ### 6. `test/production-eval`
 - [ ] Production-shaped eval: memories stored through `do_store` with domain scopes, several agents, no date tags; wired into the regression gate
@@ -61,6 +64,7 @@ Every bug fix lands with a regression test that fails before the fix.
 - [ ] Dependabot (pip + actions)
 - [ ] Fix the unclosed-SQLite `ResourceWarning`s in the test run
 - [ ] Speed up the unit suite (~7–9 min for 650 tests): most tests load the embedding model again; share one per session
+- [ ] Flaky `tests/ui/test_graph.py::test_graph_html_served` (connection refused under load: it waits a fixed time for the server thread instead of for the port)
 - [ ] Stop tests reaching the Hugging Face Hub on model load (intermittent `client has been closed` errors under xdist); share one embedder per session or run offline
 - [ ] Add `CLAUDE.md`
 
