@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import atexit
 import json
 import logging
@@ -13,31 +12,37 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from mcp.server.fastmcp import FastMCP
 
 from .background import DecayTimer
 from .config import MyelinSettings, settings
-from .integrations.ingest import IngestResult, ingest_directory, ingest_file
 from .log import request_id, setup_logging, suppress_noisy_loggers
 from .models import MemoryMetadata, RecallResult
 from .recall import HebbianTracker, find_lru, find_stale
-from .recall.reranker import Neocortex
-from .store import (
-    Hippocampus,
-    SemanticNetwork,
-    ThalamicBuffer,
-    replay,
-)
+
+# myelin.store, the reranker and myelin.integrations pull in torch,
+# sentence-transformers and chromadb (~20 s to import).  They are imported
+# where they are first used so the server can answer the MCP handshake
+# before they load.
+if TYPE_CHECKING:
+    from .integrations.ingest import IngestResult
+    from .store import Hippocampus, SemanticNetwork, ThalamicBuffer
 
 
 @asynccontextmanager
 async def _lifespan(_: FastMCP) -> AsyncIterator[None]:
-    """Start model warm-up and decay timer; clean up on shutdown."""
-    loop = asyncio.get_event_loop()
-    await loop.run_in_executor(None, warm_up)
+    """Start model warm-up and decay timer; clean up on shutdown.
+
+    Warm-up runs on its own thread and is not awaited: a client that waits
+    tens of seconds for ``initialize`` gives up.  A tool call that arrives
+    first simply blocks on ``_init_lock`` until the models are ready.
+    """
+    threading.Thread(
+        target=_warm_up_in_background, name="myelin-warm-up", daemon=True
+    ).start()
     _get_decay_timer().start()
     yield
     _get_decay_timer().stop()
@@ -48,7 +53,7 @@ mcp = FastMCP("myelin", lifespan=_lifespan)
 logger = logging.getLogger(__name__)
 
 # Lazy singletons — initialized on first tool call
-_init_lock = threading.Lock()
+_init_lock = threading.RLock()
 _hippocampus: Hippocampus | None = None
 _hebbian: HebbianTracker | None = None
 _neocortex: SemanticNetwork | None = None
@@ -61,7 +66,7 @@ _store_count: int = 0
 def configure(cfg: MyelinSettings) -> None:
     """Override settings for the server (used by tests and benchmarks)."""
     global _cfg, _hippocampus, _hebbian, _neocortex
-    global _thalamus, _decay_timer, _worker, _store_count
+    global _thalamus, _decay_timer, _store_count
     if _hebbian is not None:
         _hebbian.close()
     if _neocortex is not None:
@@ -83,6 +88,9 @@ def _get_hippocampus() -> Hippocampus:
     global _hippocampus
     with _init_lock:
         if _hippocampus is None:
+            from .recall.reranker import Neocortex
+            from .store import Hippocampus
+
             reranker = Neocortex(model_name=_cfg.cross_encoder_model)
             _hippocampus = Hippocampus(
                 cfg=_cfg,
@@ -94,25 +102,32 @@ def _get_hippocampus() -> Hippocampus:
 
 def _get_hebbian() -> HebbianTracker:
     global _hebbian
-    if _hebbian is None:
-        _cfg.ensure_dirs()
-        _hebbian = HebbianTracker(cfg=_cfg)
+    with _init_lock:
+        if _hebbian is None:
+            _cfg.ensure_dirs()
+            _hebbian = HebbianTracker(cfg=_cfg)
     return _hebbian
 
 
 def _get_neocortex() -> SemanticNetwork:
     global _neocortex
-    if _neocortex is None:
-        _cfg.ensure_dirs()
-        _neocortex = SemanticNetwork(cfg=_cfg)
+    with _init_lock:
+        if _neocortex is None:
+            from .store import SemanticNetwork
+
+            _cfg.ensure_dirs()
+            _neocortex = SemanticNetwork(cfg=_cfg)
     return _neocortex
 
 
 def _get_thalamus() -> ThalamicBuffer:
     global _thalamus
-    if _thalamus is None:
-        _cfg.ensure_dirs()
-        _thalamus = ThalamicBuffer(cfg=_cfg)
+    with _init_lock:
+        if _thalamus is None:
+            from .store import ThalamicBuffer
+
+            _cfg.ensure_dirs()
+            _thalamus = ThalamicBuffer(cfg=_cfg)
     return _thalamus
 
 
@@ -131,6 +146,14 @@ def warm_up() -> None:
     logger.info("loading models")
     _get_hippocampus().warm_up()
     logger.info("models ready")
+
+
+def _warm_up_in_background() -> None:
+    """Thread target for the lifespan: a failed warm-up must not kill the server."""
+    try:
+        warm_up()
+    except Exception:
+        logger.exception("model warm-up failed; will retry on the first tool call")
 
 
 def shutdown() -> None:
@@ -573,6 +596,8 @@ def do_consolidate() -> dict[str, Any]:
     hc = _get_hippocampus()
     net = _get_neocortex()
 
+    from .store import replay
+
     memories = hc.get_all_content()
     result = replay(memories, net)
     return {
@@ -602,6 +627,8 @@ def do_ingest(
 
     Returns a summary dict with ``stored``, ``skipped``, and ``errors``.
     """
+    from .integrations.ingest import ingest_directory, ingest_file
+
     p = Path(path)
     if p.is_dir():
         result: IngestResult = ingest_directory(

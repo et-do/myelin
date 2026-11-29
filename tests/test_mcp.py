@@ -515,3 +515,50 @@ class TestRecallCorrectnessRegressions:
         results = do_recall("what did we decide about billing 3 days ago")
 
         assert [r["id"] for r in results] == [stored["id"]]
+
+
+class TestStartupDoesNotWaitForModels:
+    """MCP clients give up on a slow handshake; startup took ~26 s before."""
+
+    def test_importing_server_does_not_load_ml_libraries(self) -> None:
+        import subprocess
+        import sys
+
+        code = (
+            "import sys, myelin.mcp; "
+            "heavy = {'torch', 'sentence_transformers', 'chromadb'}; "
+            "heavy &= set(sys.modules); "
+            "sys.exit(f'loaded at import: {sorted(heavy)}' if heavy else 0)"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, check=False
+        )
+        assert result.returncode == 0, result.stderr
+
+    def test_lifespan_yields_while_warm_up_is_still_running(self) -> None:
+        import threading
+        from unittest.mock import patch
+
+        import anyio
+
+        from myelin.mcp import _lifespan, mcp
+
+        release = threading.Event()
+        started = threading.Event()
+
+        def slow_warm_up() -> None:
+            started.set()
+            release.wait(timeout=30)
+
+        async def enter_lifespan() -> bool:
+            async with _lifespan(mcp):
+                return not release.is_set()
+
+        with patch("myelin.mcp.warm_up", slow_warm_up):
+            try:
+                yielded_before_warm_up_finished = anyio.run(enter_lifespan)
+            finally:
+                release.set()
+
+        assert yielded_before_warm_up_finished
+        assert started.wait(timeout=5)
