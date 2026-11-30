@@ -118,6 +118,8 @@ Fresh `uv tool install myelin-mcp` / `pip install myelin-mcp` is broken: `mcp>=1
 - [x] `test-latest-deps` job, weekly and manual: `uv sync --upgrade --extra dev` then the unit suite, so CI tests what users actually install rather than the lockfile (done in `ci/test-latest-deps`). Not run per PR: Dependabot PRs already test each lockfile bump through the normal test job
 - [ ] Scheduled-run caveats: GitHub disables schedules after 60 days without repo activity, and failure emails go only to the workflow's last editor — check the Actions tab when cutting a release
 - [ ] Optional: a `--resolution lowest-direct` job to check the declared minimum versions still work
+- [ ] ChromaDB has four open advisories with no patched release (GHSA-f4j7-r4q5-qw2c, GHSA-36p7-vc44-83pf, GHSA-2wm9-hf6c-p5cr, GHSA-xph7-9rjv-w5fr; all versions ≤ 1.5.9). All four are in the ChromaDB HTTP server (REST endpoint, auth/RBAC); Myelin uses only the embedded client, so they are allow-listed in the dependency review with that reasoning. Check for a fixed ChromaDB release and drop the allow-list entries then. Never add a code path that runs a ChromaDB server or `HttpClient` without revisiting this
+- [ ] Local lint must match CI: run `ruff format --diff .` and `ruff check .` (whole repo — ruff 0.17 also formats Python code blocks in Markdown), not just the source directories
 - [ ] After the first Dependabot PRs arrive: confirm the grouping is not too noisy and that `uv` lockfile PRs pass "Check lockfile is current"
 - [ ] Fix the unclosed-SQLite `ResourceWarning`s in the test run
 - [ ] Speed up the unit suite (~7–9 min for 650 tests): most tests load the embedding model again; share one per session
