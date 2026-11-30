@@ -23,7 +23,7 @@ jobs:
       # required here. Using GITHUB_TOKEN would create the tag via the Actions
       # app identity, which GitHub blocks from triggering downstream push:tags
       # events — meaning publish.yml would never fire.
-      - uses: googleapis/release-please-action@v4
+      - uses: googleapis/release-please-action@v5
         id: release
         with:
           token: ${{ secrets.RELEASE_TOKEN }}
@@ -33,14 +33,14 @@ jobs:
       # uv.lock so CI never fails with a stale lockfile after a release.
       - name: Checkout Release PR branch
         if: ${{ steps.release.outputs.pr }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ fromJSON(steps.release.outputs.pr).headBranchName }}
           token: ${{ secrets.RELEASE_TOKEN }}
 
       - name: Set up uv
         if: ${{ steps.release.outputs.pr }}
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v7
 
       - name: Regenerate uv.lock for release version
         if: ${{ steps.release.outputs.pr }}
