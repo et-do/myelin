@@ -17,18 +17,21 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
+    # Each runtime dependency is capped below its next major version: users
+    # install the newest release PyPI allows, not what uv.lock pins.  Raise a
+    # cap in its own PR once the suite passes on the new major.
     # Hippocampus — vector similarity for fast semantic retrieval
-    "chromadb>=1.5",
+    "chromadb>=1.5,<2",
     # Local embeddings — turns text into vectors without API calls
-    "sentence-transformers>=5.0",
+    "sentence-transformers>=5.0,<6",
     # MCP server — exposes tools to VS Code Copilot / Claude / Cursor
-    "mcp>=1.27",
+    "mcp>=1.27,<2",
     # Hebbian co-access tracking — lightweight SQLite storage
-    "sqlite-utils>=3.38",
+    "sqlite-utils>=3.38,<4",
     # Data models for memories and metadata
-    "pydantic>=2.12",
+    "pydantic>=2.12,<3",
     # Config management (~/.myelin/config.toml)
-    "pydantic-settings>=2.13",
+    "pydantic-settings>=2.13,<3",
 ]
 
 [project.optional-dependencies]

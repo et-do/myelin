@@ -10,10 +10,11 @@ From the November 2026 repo review. Each branch is squash-merged to `main` via P
 Every bug fix lands with a regression test that fails before the fix.
 
 ### Where things stand (30 Nov 2026)
-1. `feat/schema-migrations` — committed, ready to push and PR. Merge first.
-2. `fix/agent-isolation` — committed on top of it. After 1 merges: rebase onto `main`, push, PR (breaking change, title starts `fix!:`).
-3. `fix/deps-cap-mcp` — not started. Independent of the two above and urgent (fresh installs are broken); branch from `main`.
-4. Then `fix/temporal-production` onwards, in the order below.
+1. Merged: schema migrations (#69), agent isolation (#70). Release PR proposes 0.4.0.
+2. `fix/deps-cap-mcp` — committed, ready to push and PR. Merge it, then merge the release PR: fresh installs stay broken until a release with the caps is on PyPI.
+3. `ci/test-latest-deps` — next, small: CI job that installs the newest allowed versions instead of the lockfile, so this kind of break is caught automatically. Kept out of the hotfix so a new CI job cannot delay it.
+4. `deps/upgrade` — one PR per new major, each raising one cap: `sqlite-utils` 4 (likely smallest), then `mcp` 2 (needs the thread-safety fix), then `sentence-transformers` 6 (needs the benchmark gate). Decided against folding these into the hotfix: each has its own failure mode and must be revertable on its own.
+5. Then `fix/temporal-production` and the order below.
 
 Working rules agreed along the way:
 - Local testing: lint + mypy + the test files a change touches while working; the full suite at most once per branch. CI runs the full suite on every PR.
@@ -22,14 +23,15 @@ Working rules agreed along the way:
 
 ### 0. Environment (no branch)
 - [ ] Push all branches, then move the working copy from the Windows drive to the WSL filesystem (fresh clone, copy `.env` and benchmark data across)
-- [ ] Merge the open 0.3.1 release PR (ships the stale reranker import fix)
+- [ ] Merge the open release PR (now 0.4.0) once `fix/deps-cap-mcp` is in
 - [ ] Delete local leftovers: `.claude-backup/`, `dist/`, merged branches `feat/graph-ui` and `docs/release-please-config`, stash on `feat/core-unit-tests`
 
-### 0b. `fix/deps-cap-mcp` — hotfix, ship as 0.3.1 before anything else
-Fresh `uv tool install myelin-mcp` / `pip install myelin-mcp` is broken: `mcp>=1.27` has no upper bound, mcp 2.0 removed `mcp.server.fastmcp`, and CI never saw it because every job installs from `uv.lock` (still mcp 1.27.0).
-- [ ] Cap `mcp>=1.27,<2` and every other runtime dependency at its next major (`chromadb<2`, `sentence-transformers<6`, `sqlite-utils<4`, `pydantic<3`, `pydantic-settings<3`); re-run `uv lock`
-- [ ] Commit as `fix(deps): cap mcp below 2.0`, merge, then merge the 0.3.1 release PR
-- [ ] README "Upgrading": note that `uv tool upgrade` upgrades dependencies too; workaround until 0.3.1 is `uv tool install myelin-mcp --with "mcp<2"`
+### 0b. `fix/deps-cap-mcp` — hotfix, release before anything else
+Fresh `uv tool install myelin-mcp` / `pip install myelin-mcp` is broken: `mcp>=1.27` had no upper bound, mcp 2.0 removed `mcp.server.fastmcp`, and CI never saw it because every job installs from `uv.lock` (mcp 1.27.0).
+- [x] Cap `mcp<2` and every other runtime dependency at its next major (`chromadb<2`, `sentence-transformers<6`, `sqlite-utils<4`, `pydantic<3`, `pydantic-settings<3`); `uv.lock` refreshed (pins unchanged)
+- [x] README "Upgrading": upgrades pull new dependencies; workaround for 0.3.0
+- [ ] Merge, then merge the release PR (ships as 0.4.0 together with #69 and #70)
+- Why cap first and upgrade later: the cap is a two-line fix for a break users hit today; mcp 2.x changes threading for every tool call and needs its own tested PR (see `deps/upgrade`)
 
 ### 1. `chore/repo-housekeeping`
 - [x] Persist `~/.claude` across devcontainer rebuilds (named volume + `CLAUDE_CONFIG_DIR`)
@@ -109,7 +111,8 @@ Fresh `uv tool install myelin-mcp` / `pip install myelin-mcp` is broken: `mcp>=1
 - [ ] Refresh `uv.lock` (7 months stale)
 - [ ] `mcp` 1.27 → 2.x as its own PR (`mcp>=2,<3`, `feat:`): `FastMCP` → `mcp.server.mcpserver.MCPServer` (import, lifespan type hint, constructor) and pass `version=`
 - [ ] mcp 2.x runs sync tool handlers on worker threads: `store/thalamus.py` opens SQLite with the default `check_same_thread=True` and no lock — switch to the `check_same_thread=False` + `RLock` pattern used by `store/neocortex.py` and `recall/activation.py`; guard module counters in `mcp.py` (`_store_count`) with a lock
-- [ ] Then `huggingface-hub` 2.x and `mypy` 2.x; raise each dependency cap in its own PR once CI passes on the new major
+- [ ] Three runtime dependencies have a newer major than the caps allow (PyPI, 30 Nov 2026): `mcp` 2.3.0, `sentence-transformers` 6.3.0, `sqlite-utils` 4.2.2. `chromadb` 1.5.9, `pydantic` 2.14.4 and `pydantic-settings` 2.16.3 are current within their caps. One PR per major: read its changelog/migration guide, raise the cap, run the suite; `sentence-transformers` 6 also needs the benchmark regression gate (embeddings must not shift)
+- [ ] Then `huggingface-hub` 2.x and `mypy` 2.x
 - [ ] `myelin --version`
 
 After this, resume the roadmap below.
