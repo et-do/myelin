@@ -9,10 +9,27 @@
 From the November 2026 repo review. Each branch is squash-merged to `main` via PR.
 Every bug fix lands with a regression test that fails before the fix.
 
+### Where things stand (30 Nov 2026)
+1. `feat/schema-migrations` — committed, ready to push and PR. Merge first.
+2. `fix/agent-isolation` — committed on top of it. After 1 merges: rebase onto `main`, push, PR (breaking change, title starts `fix!:`).
+3. `fix/deps-cap-mcp` — not started. Independent of the two above and urgent (fresh installs are broken); branch from `main`.
+4. Then `fix/temporal-production` onwards, in the order below.
+
+Working rules agreed along the way:
+- Local testing: lint + mypy + the test files a change touches while working; the full suite at most once per branch. CI runs the full suite on every PR.
+- Branch from local `main` (or a local branch), never from `origin/...`; check `git branch -vv` shows no upstream before the first push.
+- Data-layout changes ship as their own small migration PR, merged before the feature that needs them.
+
 ### 0. Environment (no branch)
 - [ ] Push all branches, then move the working copy from the Windows drive to the WSL filesystem (fresh clone, copy `.env` and benchmark data across)
 - [ ] Merge the open 0.3.1 release PR (ships the stale reranker import fix)
 - [ ] Delete local leftovers: `.claude-backup/`, `dist/`, merged branches `feat/graph-ui` and `docs/release-please-config`, stash on `feat/core-unit-tests`
+
+### 0b. `fix/deps-cap-mcp` — hotfix, ship as 0.3.1 before anything else
+Fresh `uv tool install myelin-mcp` / `pip install myelin-mcp` is broken: `mcp>=1.27` has no upper bound, mcp 2.0 removed `mcp.server.fastmcp`, and CI never saw it because every job installs from `uv.lock` (still mcp 1.27.0).
+- [ ] Cap `mcp>=1.27,<2` and every other runtime dependency at its next major (`chromadb<2`, `sentence-transformers<6`, `sqlite-utils<4`, `pydantic<3`, `pydantic-settings<3`); re-run `uv lock`
+- [ ] Commit as `fix(deps): cap mcp below 2.0`, merge, then merge the 0.3.1 release PR
+- [ ] README "Upgrading": note that `uv tool upgrade` upgrades dependencies too; workaround until 0.3.1 is `uv tool install myelin-mcp --with "mcp<2"`
 
 ### 1. `chore/repo-housekeeping`
 - [x] Persist `~/.claude` across devcontainer rebuilds (named volume + `CLAUDE_CONFIG_DIR`)
@@ -35,12 +52,30 @@ Every bug fix lands with a regression test that fails before the fix.
 - [x] MCP `initialize` took ~26 s on an idle machine (19 s importing torch/sentence-transformers/chromadb, 7 s model warm-up). Heavy imports are now deferred and warm-up runs on a background thread: handshake is 2 s; the first tool call waits for the models
 - [ ] Follow-up: `myelin/store/__init__.py` eagerly imports `Hippocampus`, so importing any `myelin.store.*` or `myelin.integrations.*` module loads the ML stack (hits every CLI command). Fix in `refactor/memory-engine`
 
-### 4. `fix/agent-isolation`
-- [ ] **Decision needed:** what an empty `agent_id` means on recall (proposed: shared namespace only)
-- [ ] Duplicate check is global: agent B's store is rejected against agent A's memory, and `overwrite=True` deletes A's memory — scope the check to the same `agent_id`
-- [ ] Recall with no `agent_id` returns every agent's memories, contradicting the tool docstring
-- [ ] Temporal search path ignores agent/project/scope filters
-- [ ] Pinned memories are injected into every recall regardless of agent/project filter
+### 4a. `feat/schema-migrations` — merged before the work that depends on it
+- [x] Schema version recorded in the collection metadata; `myelin/store/migrations.py` runs missing steps when a data directory is opened (idempotent, additive)
+- [x] v2: memories stored without an `agent_id` are marked `agent_id=""` so the shared namespace can be filtered on
+- [x] Data from a newer schema (newer release, or a branch that already migrated) logs a warning instead of being modified; `myelin status` shows `schema_version` and `schema_version_supported`
+- [x] Checks in the unit suite (so CI enforces them): stored metadata layout must match the layout frozen for `SCHEMA_VERSION`; every version has a step and a README row
+- [x] Rule (CONTRIBUTING): one migration per small PR, merged to `main` first; feature branches build on it — one linear schema history
+- Decision: no Alembic. It migrates SQL schemas through SQLAlchemy; the memories live in ChromaDB, which it cannot touch, and the three SQLite files are opened with `sqlite3`/`sqlite-utils`, not SQLAlchemy. It would add two dependencies and still leave the main store on a hand-written runner. Same pattern (ordered, versioned, idempotent steps run on open), sized to what is stored
+- [ ] Only the memory collection is versioned. The SQLite stores (Hebbian, thalamus, entity graph) and the gist collection are not; when one first needs a change, version it with SQLite's built-in `PRAGMA user_version` and run it from the same `migrate()` entry point
+
+### 4. `fix/agent-isolation` — stacked on `feat/schema-migrations`
+- [ ] Namespace semantics decided: recall with an `agent_id` returns that agent's memories plus shared ones; recall without one returns shared only. `Hippocampus.recall(agent_id=None)` still searches everything (benchmarks, maintenance)
+- [ ] Duplicate check was global: agent B's store was rejected against agent A's memory, and `overwrite=True` deleted A's memory — now scoped to the caller's namespace
+- [ ] Recall with no `agent_id` returned every agent's memories
+- [ ] Temporal search path ignored agent/project/scope filters
+- [ ] Pinned memories were injected into every recall regardless of agent/project
+- [ ] `MYELIN_AGENT_ID`: per-client default namespace, so identity comes from MCP config instead of the model remembering a parameter
+- [ ] `myelin import` dropped `agent_id`, turning private memories into shared ones on restore
+- [ ] README "Upgrade notes" entry for the behaviour change; commit marked breaking
+- [ ] Not re-run: benchmark regression gate. Benchmarks call `Hippocampus.recall` with no `agent_id`, which builds the same filter as before; run it once before the 0.4.0 release
+
+### 4b. `feat/memory-provenance` — follow-up to agent isolation
+- [ ] Fill `source` from the MCP handshake's client name when the caller passes none, so shared memories carry where they came from
+- [ ] `myelin reassign --source <client> | --from-agent <id> --to-agent <id>`: metadata-only move between namespaces (the route for "these shared memories turned out to belong to one agent")
+- [ ] Hebbian links, the entity graph and gist search are still global across agents (ranking signals only; results are filtered). Decide whether they need namespacing — see "User/tenant isolation" under P2
 
 ### 5. `fix/temporal-production`
 - [ ] `session_date` is only set from a `YYYY/MM/DD` tag (benchmark format); derive it from `created_at` so temporal boost and recency work for ordinary memories
@@ -61,16 +96,21 @@ Every bug fix lands with a regression test that fails before the fix.
 - [ ] Test matrix for Python 3.11 / 3.12 / 3.13
 - [ ] Coverage floor (`--cov-fail-under`, currently 84%)
 - [ ] mypy in pre-commit; type-check `benchmarks/`
-- [ ] Dependabot (pip + actions)
+- [ ] Dependabot (`uv` ecosystem + actions), so lockfile updates arrive as PRs and go through CI
+- [ ] `test-latest-deps` job on PRs and weekly: `uv sync --upgrade --extra dev` then the unit suite, so CI tests what users actually install rather than the lockfile; optionally a `--resolution lowest-direct` job for the declared minimums
 - [ ] Fix the unclosed-SQLite `ResourceWarning`s in the test run
 - [ ] Speed up the unit suite (~7–9 min for 650 tests): most tests load the embedding model again; share one per session
 - [ ] Flaky `tests/ui/test_graph.py::test_graph_html_served` (connection refused under load: it waits a fixed time for the server thread instead of for the port)
 - [ ] Stop tests reaching the Hugging Face Hub on model load (intermittent `client has been closed` errors under xdist); share one embedder per session or run offline
 - [ ] Add `CLAUDE.md`
+- [ ] `tests/test_server.py` is a near-copy of `tests/test_mcp.py` (left over from the `server.py` → `mcp.py` rename); merge the handful of unique tests and delete it
 
 ### 9. `deps/upgrade`
 - [ ] Refresh `uv.lock` (7 months stale)
-- [ ] `mcp` 1.27 → 2.x as its own PR; then `huggingface-hub` 2.x and `mypy` 2.x
+- [ ] `mcp` 1.27 → 2.x as its own PR (`mcp>=2,<3`, `feat:`): `FastMCP` → `mcp.server.mcpserver.MCPServer` (import, lifespan type hint, constructor) and pass `version=`
+- [ ] mcp 2.x runs sync tool handlers on worker threads: `store/thalamus.py` opens SQLite with the default `check_same_thread=True` and no lock — switch to the `check_same_thread=False` + `RLock` pattern used by `store/neocortex.py` and `recall/activation.py`; guard module counters in `mcp.py` (`_store_count`) with a lock
+- [ ] Then `huggingface-hub` 2.x and `mypy` 2.x; raise each dependency cap in its own PR once CI passes on the new major
+- [ ] `myelin --version`
 
 After this, resume the roadmap below.
 

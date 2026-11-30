@@ -53,8 +53,9 @@ class MemoryMetadata(BaseModel):
             d["source"] = self.source
         if self.parent_id:
             d["parent_id"] = self.parent_id
-        if self.agent_id:
-            d["agent_id"] = self.agent_id
+        # Always written: "" marks the shared namespace so recall can filter
+        # on it (ChromaDB cannot match a missing key).
+        d["agent_id"] = self.agent_id or ""
         return d
 
     @classmethod
@@ -69,7 +70,7 @@ class MemoryMetadata(BaseModel):
             tags=tags_raw.split(",") if tags_raw else [],
             source=meta.get("source"),
             parent_id=meta.get("parent_id"),
-            agent_id=meta.get("agent_id"),
+            agent_id=meta.get("agent_id") or None,
         )
 
 
