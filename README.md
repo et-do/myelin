@@ -645,7 +645,19 @@ uv tool upgrade myelin-mcp
 pip install --upgrade myelin-mcp
 ```
 
-Patch and minor updates are backward-compatible — your existing data directory works without changes. Run `myelin status` after upgrading to verify.
+Your existing data directory keeps working across updates. Run `myelin status` after upgrading to verify. While Myelin is pre-1.0, a minor release (`0.X.0`) may change behaviour; those changes are listed under **⚠ BREAKING CHANGES** in the [changelog](CHANGELOG.md).
+
+### Data migrations
+
+The data directory carries a schema version. When a release changes how memories are stored, it upgrades the directory automatically the first time it opens it and logs a `Migrated data to schema vN` line. Migrations are safe to interrupt and re-run, and safe when several server processes share one directory.
+
+| Schema | Since | What the migration does |
+|---|---|---|
+| 2 | 0.4.0 | Marks memories stored without an `agent_id` as shared (`agent_id=""`). Metadata only — nothing is re-embedded. |
+
+Downgrading: a migrated directory still reads and writes correctly under 0.3.x. Memories that 0.3.x stores *after* the migration lack the shared marker, so 0.4+ will not return them; if you went back and forth, restore them with `myelin export` → `myelin import` into a fresh data directory.
+
+If a data directory was written by a newer release than the one running, Myelin logs a warning asking you to upgrade rather than modifying the data.
 
 ### Backup before major updates
 

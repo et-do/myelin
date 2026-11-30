@@ -38,6 +38,7 @@ from .entorhinal import (
     extract_speakers,
     topic_overlap,
 )
+from .migrations import migrate, stored_version
 from .neocortex import SemanticNetwork
 from .perirhinal import SummaryIndex, summarise
 from .prefrontal import classify_memory_type
@@ -118,6 +119,7 @@ class Hippocampus:
                 "embedding_model": self._settings.embedding_model,
             },
         )
+        migrate(self._collection)
         self._embedder = embedder or SentenceTransformer(self._settings.embedding_model)
         # Perirhinal cortex — gist summaries for two-stage recall
         if coll_name == "memories":
@@ -946,6 +948,11 @@ class Hippocampus:
     def count(self) -> int:
         with self._lock:
             return int(self._collection.count())
+
+    @property
+    def schema_version(self) -> int:
+        """Schema version of the data on disk (see ``store.migrations``)."""
+        return stored_version(self._collection)
 
     def check_integrity(self) -> dict[str, Any]:
         """Verify data consistency between memories and summaries."""

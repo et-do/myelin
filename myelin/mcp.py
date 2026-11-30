@@ -466,6 +466,8 @@ def do_decay_sweep() -> dict[str, Any]:
 
 def do_status() -> dict[str, Any]:
     """Memory system status."""
+    from .store.migrations import SCHEMA_VERSION
+
     hc = _get_hippocampus()
     net = _get_neocortex()
     return {
@@ -475,6 +477,8 @@ def do_status() -> dict[str, Any]:
         "relationship_count": net.relationship_count(),
         "data_dir": str(_cfg.data_dir),
         "embedding_model": _cfg.embedding_model,
+        "schema_version": hc.schema_version,
+        "schema_version_supported": SCHEMA_VERSION,
         "max_idle_days": _cfg.max_idle_days,
         "min_access_count": _cfg.min_access_count,
         "max_memories": _cfg.max_memories,

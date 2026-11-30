@@ -100,6 +100,16 @@ While the project is pre-1.0 (`0.X.Y`), standard semver applies with one adjustm
 
 In practice: use `feat:` freely for new features — each one bumps `0.X → 0.X+1`. Use `fix:` for patches. Save `feat!:` for genuine API breaks.
 
+#### Changes that affect existing installs
+
+People run Myelin against data directories created by earlier releases, so a change to stored data or to tool behaviour needs an upgrade route:
+
+- **Stored data** (metadata keys, collection layout): add a step to `myelin/store/migrations.py`, bump `SCHEMA_VERSION`, and add a row to the "Data migrations" table in the README. Steps must be idempotent and, where possible, additive so the previous release can still read the data. Test the step against a collection in the old layout.
+  - Ship a migration as its own small PR and merge it before the feature that needs it; then branch the feature from `main`. The schema has one linear history on `main` — never two open branches that each add a version.
+  - `tests/store/test_migrations.py` fails if the stored metadata layout changes without a new version, and if a version lacks a step or a README row.
+  - A data directory opened by a branch with a newer schema logs a warning when an older branch opens it afterwards, and `myelin status` shows `schema_version` next to `schema_version_supported`. Point `MYELIN_DATA_DIR` at a scratch directory when trying out a branch that migrates.
+- **Behaviour** (what a tool returns or accepts, defaults): mark the commit breaking (`fix!:` / `feat!:` with a `BREAKING CHANGE:` footer) so it lands under "⚠ BREAKING CHANGES" in the changelog, and add an entry to "Upgrade notes" in the README saying what changed and what to do.
+
 ## Quality Checks
 
 ### CI jobs
@@ -188,6 +198,7 @@ Publishing uses OIDC (no API token). The trusted publisher must be configured at
 myelin/               # Core library
   store/              # Store path modules
     hippocampus.py    # Vector store (ChromaDB) — embed + store + dual-path search
+    migrations.py     # Data-directory schema version + upgrade steps
     amygdala.py       # Input gate — rejects noise, near-duplicates
     prefrontal.py     # Auto-classifies memory_type via schema matching
     chunking.py       # Pattern separation — splits long content into chunks
