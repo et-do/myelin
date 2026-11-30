@@ -121,9 +121,16 @@ People run Myelin against data directories created by earlier releases, so a cha
 | **Unit & integration tests** | PR + push to main | yes | `pytest` with coverage report. |
 | **Build distribution** | PR + push to main | yes | Builds wheel + sdist; uploads as artifact. |
 | **Dependency vulnerability audit** | PR only | no | OSV database scan of new dependencies. |
+| **Tests against newest allowed deps** | Weekly (Monday 05:00 UTC) + manual | no | Installs the newest versions `pyproject.toml` allows instead of `uv.lock`, then runs `myelin status` and `pytest`. This is what a fresh `uv tool install` gets. |
 | **Regression gate** (smoke) | Push to main (`myelin/**` changes) | no (post-merge) | ~12 LME + 1 LoCoMo; fails if recall drops >2pp from baseline. |
 | **Latency benchmarks** | Weekly (Monday 06:00 UTC) + manual | no | `pytest-benchmark` micro-timings for store/recall. |
 | **Full regression + publish** | `v*` tag push (every release) | — | ~54 LME + 2 LoCoMo (~110 min); blocks PyPI publish on failure. |
+
+### Dependencies
+
+- Every runtime dependency in `pyproject.toml` has an upper bound below its next major version. Raise a bound in its own PR, after reading that release's changelog, once the suite passes on it.
+- Dependabot opens weekly PRs for `uv.lock` and for GitHub Actions versions. Lockfile PRs are `chore(deps)` and do not trigger a release.
+- The weekly "Tests against newest allowed deps" run covers the gap between the lockfile and what users install. If it fails, an upstream release broke something: fix it or tighten the bound in its own PR. Run it manually on any branch that changes a dependency range.
 
 ### Running checks locally
 

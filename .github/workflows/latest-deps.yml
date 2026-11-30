@@ -1,0 +1,43 @@
+name: Latest dependencies
+
+# CI installs from uv.lock; users install the newest versions the ranges in
+# pyproject.toml allow.  This workflow tests that second set, so an upstream
+# release that breaks Myelin shows up here instead of in a user's terminal.
+# Scheduled only: what it tests changes when upstream publishes, not when
+# this repo changes.  Run it by hand (Actions → Latest dependencies → Run
+# workflow) on a branch that edits dependency ranges.
+
+on:
+  schedule:
+    - cron: "0 5 * * 1" # Mondays 05:00 UTC
+  workflow_dispatch:
+
+concurrency:
+  group: latest-deps-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+permissions:
+  contents: read
+
+jobs:
+  test-latest-deps:
+    name: Tests against newest allowed deps
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+      - name: Install newest allowed versions (ignores uv.lock pins)
+        run: uv sync --upgrade --extra dev
+      - name: Show resolved versions
+        run: uv pip list
+      - name: CLI starts
+        run: uv run myelin status
+        env:
+          MYELIN_DATA_DIR: ${{ runner.temp }}/myelin
+      - name: pytest
+        run: uv run pytest -q --tb=short
