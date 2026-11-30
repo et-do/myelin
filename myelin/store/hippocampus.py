@@ -88,6 +88,20 @@ def _naive_utc(dt: datetime) -> datetime:
     return dt.astimezone(UTC).replace(tzinfo=None)
 
 
+def _memory_date(tags: list[str], created_at: datetime) -> datetime:
+    """Day a memory belongs to: an explicit date tag, else the day it was stored.
+
+    Benchmarks and imports tag memories with the date of the original
+    conversation (``YYYY/MM/DD``); ordinary memories carry no such tag and
+    are dated by ``created_at`` (UTC).
+    """
+    for tag in tags:
+        tagged = parse_session_date(tag)
+        if tagged is not None:
+            return tagged
+    return _naive_utc(created_at).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
 class Hippocampus:
     """Vector-based episodic memory store backed by ChromaDB."""
 
@@ -502,11 +516,9 @@ class Hippocampus:
                 if date_range:
                     t_start, t_end = date_range
                     for r in recall_results:
-                        for tag in r.memory.metadata.tags:
-                            session_dt = parse_session_date(tag)
-                            if session_dt and t_start <= session_dt <= t_end:
-                                r.score += self._settings.temporal_boost
-                                break
+                        day = _memory_date(r.memory.metadata.tags, r.memory.created_at)
+                        if t_start <= day <= t_end:
+                            r.score += self._settings.temporal_boost
 
             recall_results.sort(key=lambda r: r.score, reverse=True)
         else:
@@ -867,11 +879,9 @@ class Hippocampus:
             if date_range:
                 t_start, t_end = date_range
                 for r in recall_results:
-                    for tag in r.memory.metadata.tags:
-                        session_dt = parse_session_date(tag)
-                        if session_dt and t_start <= session_dt <= t_end:
-                            r.score += self._settings.temporal_boost
-                            break
+                    day = _memory_date(r.memory.metadata.tags, r.memory.created_at)
+                    if t_start <= day <= t_end:
+                        r.score += self._settings.temporal_boost
                 recall_results.sort(key=lambda r: r.score, reverse=True)
 
         # Lateral inhibition: enforce session diversity AFTER cross-encoder
@@ -1244,12 +1254,9 @@ class Hippocampus:
         chroma_meta: dict[str, str | int | float],
         tags: list[str],
     ) -> None:
-        """Extract a date ordinal from tags for time-cell filtering."""
-        for tag in tags:
-            dt = parse_session_date(tag)
-            if dt is not None:
-                chroma_meta["session_date"] = dt.toordinal()
-                return
+        """Record the memory's day as an ordinal for time-cell filtering."""
+        created_at = datetime.fromisoformat(str(chroma_meta["created_at"]))
+        chroma_meta["session_date"] = _memory_date(tags, created_at).toordinal()
 
     @staticmethod
     def _build_chroma_meta(memory: Memory) -> dict[str, str | int | float]:

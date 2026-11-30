@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -39,6 +40,8 @@ _LAYOUTS: dict[int, set[str]] = {
         "tags",
     },
 }
+# v3 added no key: it made session_date present on every memory.
+_LAYOUTS[3] = _LAYOUTS[2]
 
 
 def test_stored_layout_matches_schema_version(hippocampus: Hippocampus) -> None:
@@ -98,6 +101,42 @@ def test_migrate_marks_shared_memories_and_records_version() -> None:
     assert collection.metadata["schema_version"] == SCHEMA_VERSION
     assert collection.metadata["embedding_model"] == "all-MiniLM-L6-v2"
     assert collection.get(ids=["shared"])["metadatas"][0]["project"] == "web"
+
+
+def test_migrate_dates_untagged_memories_from_created_at() -> None:
+    collection = chromadb.EphemeralClient().create_collection(
+        f"v2_{uuid4().hex[:12]}",
+        metadata={"hnsw:space": "cosine", "schema_version": 2},
+    )
+    collection.add(
+        ids=["untagged", "tagged"],
+        embeddings=[[1.0, 0.0], [0.0, 1.0]],
+        metadatas=[
+            {"agent_id": "", "created_at": "2026-03-05T23:30:00+00:00"},
+            {
+                "agent_id": "",
+                "created_at": "2026-03-05T23:30:00+00:00",
+                "session_date": date(2023, 5, 20).toordinal(),
+            },
+        ],
+    )
+
+    migrate(collection)
+
+    found = collection.get(include=["metadatas"])
+    days = {i: m["session_date"] for i, m in zip(found["ids"], found["metadatas"])}
+    assert days == {
+        "untagged": date(2026, 3, 5).toordinal(),
+        "tagged": date(2023, 5, 20).toordinal(),
+    }
+    assert collection.metadata["schema_version"] == SCHEMA_VERSION
+
+
+def test_untagged_memory_is_dated_at_store_time(hippocampus: Hippocampus) -> None:
+    memory = hippocampus.store("The staging cluster was resized to six nodes")
+    assert memory is not None
+    stored = hippocampus._collection.get(ids=[memory.id])["metadatas"][0]
+    assert stored["session_date"] == datetime.now(UTC).toordinal()
 
 
 def test_migrate_is_idempotent() -> None:

@@ -668,6 +668,7 @@ The data directory carries a schema version. When a release changes how memories
 | Schema | Since | What the migration does |
 |---|---|---|
 | 2 | 0.4.0 | Marks memories stored without an `agent_id` as shared (`agent_id=""`). Metadata only — nothing is re-embedded. |
+| 3 | 0.5.0 | Dates memories that have no `YYYY/MM/DD` tag by the day they were stored (`session_date`), so time-based recall ("3 days ago") and the recency boost apply to them. Metadata only. |
 
 Downgrading: a migrated directory still reads and writes correctly under 0.3.x. Memories that 0.3.x stores *after* the migration lack the shared marker, so 0.4+ will not return them; if you went back and forth, restore them with `myelin export` → `myelin import` into a fresh data directory.
 
