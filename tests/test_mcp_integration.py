@@ -19,6 +19,8 @@ import anyio
 import pytest
 from mcp import ClientSession, StdioServerParameters, stdio_client
 
+import myelin
+
 
 def _server_params(data_dir: Path) -> StdioServerParameters:
     """Build stdio server params pointing at a tmp data directory."""
@@ -39,11 +41,13 @@ class TestMcpServerStartup:
             async with stdio_client(_server_params(tmp_path)) as (r, w):
                 async with ClientSession(r, w) as session:
                     result = await session.initialize()
-                    return result.protocolVersion, result.serverInfo.name
+                    info = result.server_info
+                    return result.protocol_version, info.name, info.version
 
-        proto, name = anyio.run(_run)
-        assert proto, "protocolVersion should be non-empty"
+        proto, name, version = anyio.run(_run)
+        assert proto, "protocol_version should be non-empty"
         assert name == "myelin"
+        assert version == myelin.__version__
 
     def test_tools_list_includes_core_tools(self, tmp_path: Path) -> None:
         """Server exposes the expected set of MCP tools after initialize."""
@@ -128,3 +132,48 @@ class TestMcpServerStartup:
         )
         # Timer should be running; lifespan starts it (non-zero interval configured)
         assert data["decay_timer_running"] is True
+
+
+@pytest.mark.integration
+class TestMcpConcurrentCalls:
+    def test_overlapping_tool_calls_all_succeed(self, tmp_path: Path) -> None:
+        """Tool calls run on worker threads and may overlap; none may fail."""
+        topics = ["billing", "search", "auth", "deploys", "logging", "caching"]
+
+        async def _run() -> tuple[list[dict], list[bool], dict]:  # type: ignore[type-arg]
+            async with stdio_client(_server_params(tmp_path)) as (r, w):
+                async with ClientSession(r, w) as session:
+                    await session.initialize()
+                    stored: list[dict] = [{}] * len(topics)  # type: ignore[type-arg]
+                    errors: list[bool] = []
+
+                    async def call(i: int | None, name: str, args: dict) -> None:  # type: ignore[type-arg]
+                        result = await session.call_tool(name, args)
+                        errors.append(bool(result.is_error))
+                        if i is not None:
+                            stored[i] = json.loads(result.content[0].text)  # type: ignore[union-attr]
+
+                    async with anyio.create_task_group() as tg:
+                        for i, topic in enumerate(topics):
+                            content = (
+                                f"Note {i}: the {topic} service owner rotates "
+                                f"on-call every {i + 2} weeks."
+                            )
+                            tg.start_soon(call, i, "store", {"content": content})
+                    async with anyio.create_task_group() as tg:
+                        for item, topic in zip(stored, topics):
+                            tg.start_soon(
+                                call, None, "pin_memory", {"memory_id": item["id"]}
+                            )
+                            tg.start_soon(
+                                call, None, "recall", {"query": f"who owns {topic}"}
+                            )
+                        tg.start_soon(call, None, "decay_sweep", {})
+                    status = await session.call_tool("status", {})
+                    return stored, errors, json.loads(status.content[0].text)  # type: ignore[union-attr]
+
+        stored, errors, status = anyio.run(_run)
+        assert [s["status"] for s in stored] == ["stored"] * len(topics)
+        assert not any(errors)
+        assert status["memory_count"] == len(topics)
+        assert status["pinned_count"] == len(topics)

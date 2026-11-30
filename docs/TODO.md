@@ -10,9 +10,9 @@ From the November 2026 repo review. Each branch is squash-merged to `main` via P
 Every bug fix lands with a regression test that fails before the fix.
 
 ### Where things stand (1 Dec 2026)
-1. Released: 0.4.0 (schema migrations, agent isolation, dependency caps). CI now has a weekly newest-dependencies run and Dependabot.
-2. `fix/sqlite-persistence` — committed, ready to push and PR. Found while preparing the `sqlite-utils` 4 upgrade: Hebbian weights were never saved, pins were lost on a kill, and a second server on the same data directory could not write. Worth a prompt 0.4.1.
-3. `deps/upgrade` — next: `mcp` 2 (pins store is now thread-safe; `_store_count` still needs a lock), then `sentence-transformers` 6 (needs the benchmark gate). `sqlite-utils` is gone, so there is nothing to upgrade there.
+1. Released: 0.4.1 (SQLite persistence fix) on top of 0.4.0.
+2. `deps/mcp-2` — committed, ready to push and PR: server runs on mcp 2.x. A `feat:`, so the next release is 0.5.0; no need to release it immediately.
+3. Next: `sentence-transformers` 6 (`deps/sentence-transformers-6`) — needs the benchmark regression gate, because a change in embeddings would lower recall on existing data.
 4. Then `fix/temporal-production` and the order below.
 
 Working rules agreed along the way:
@@ -120,10 +120,12 @@ Fresh `uv tool install myelin-mcp` / `pip install myelin-mcp` is broken: `mcp>=1
 
 ### 9. `deps/upgrade`
 - [ ] Refresh `uv.lock` (7 months stale)
-- [ ] `mcp` 1.27 → 2.x as its own PR (`mcp>=2,<3`, `feat:`): `FastMCP` → `mcp.server.mcpserver.MCPServer` (import, lifespan type hint, constructor) and pass `version=`
-- [ ] mcp 2.x runs sync tool handlers on worker threads: the pins store is thread-safe since `fix/sqlite-persistence`; still to do: guard module counters in `mcp.py` (`_store_count`) with a lock
+- [x] `mcp` 1.27 → 2.x (`deps/mcp-2`, `mcp>=2.3,<3`): `FastMCP` → `MCPServer`, server now reports its version in the handshake
+- [x] mcp 2.x runs sync tool handlers on worker threads, so tool calls can overlap: the `store` tool is serialised with a lock (count-before/after, cap eviction and the consolidation trigger assume one store at a time); every store class already has its own lock. Integration test fires overlapping store/recall/pin/decay calls
+- [ ] mcp 2.x pulls in `opentelemetry-api`, `httpx2` and `truststore`. Tracing is a no-op unless the user configures an OpenTelemetry SDK; nothing to do unless install size becomes a complaint
+- [ ] Recall still holds one lock for the whole pipeline, so overlapping recalls queue. Fine for one editor; revisit with `refactor/memory-engine` if concurrent agents become common
 - [x] `sqlite-utils` 4: not upgraded — dependency removed in `fix/sqlite-persistence`
-- [ ] Two runtime dependencies have a newer major than the caps allow (PyPI, 30 Nov 2026): `mcp` 2.3.0, `sentence-transformers` 6.3.0. `chromadb` 1.5.9, `pydantic` 2.14.4 and `pydantic-settings` 2.16.3 are current within their caps. One PR per major: read its changelog/migration guide, raise the cap, run the suite; `sentence-transformers` 6 also needs the benchmark regression gate (embeddings must not shift)
+- [ ] One runtime dependency has a newer major than its cap allows (PyPI, 30 Nov 2026): `sentence-transformers` 6.3.0. `chromadb` 1.5.9, `pydantic` 2.14.4 and `pydantic-settings` 2.16.3 are current within their caps. One PR per major: read its changelog/migration guide, raise the cap, run the suite; `sentence-transformers` 6 also needs the benchmark regression gate (embeddings must not shift)
 - [ ] Then `huggingface-hub` 2.x and `mypy` 2.x
 - [ ] `myelin --version`
 

@@ -15,8 +15,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
+from . import __version__
 from .background import DecayTimer
 from .config import MyelinSettings, settings
 from .log import request_id, setup_logging, suppress_noisy_loggers
@@ -33,7 +34,7 @@ if TYPE_CHECKING:
 
 
 @asynccontextmanager
-async def _lifespan(_: FastMCP) -> AsyncIterator[None]:
+async def _lifespan(_: MCPServer) -> AsyncIterator[None]:
     """Start model warm-up and decay timer; clean up on shutdown.
 
     Warm-up runs on its own thread and is not awaited: a client that waits
@@ -48,12 +49,16 @@ async def _lifespan(_: FastMCP) -> AsyncIterator[None]:
     _get_decay_timer().stop()
 
 
-mcp = FastMCP("myelin", lifespan=_lifespan)
+mcp = MCPServer("myelin", version=__version__, lifespan=_lifespan)
 
 logger = logging.getLogger(__name__)
 
 # Lazy singletons — initialized on first tool call
 _init_lock = threading.RLock()
+# The MCP SDK runs each tool call on a worker thread, so calls can overlap.
+# Stores are serialised: the count-before/after, cap eviction and
+# consolidation trigger in do_store assume one store at a time.
+_store_lock = threading.Lock()
 _hippocampus: Hippocampus | None = None
 _hebbian: HebbianTracker | None = None
 _neocortex: SemanticNetwork | None = None
@@ -868,7 +873,7 @@ def store(
     Returns:
         JSON with memory ID on success, or rejection reason.
     """
-    with _track("store"):
+    with _track("store"), _store_lock:
         return json.dumps(
             do_store(
                 content,
@@ -1088,8 +1093,6 @@ def health() -> str:
     Returns:
         JSON with status and version.
     """
-    from . import __version__
-
     return json.dumps({"status": "ok", "version": __version__})
 
 
@@ -1098,8 +1101,6 @@ def main() -> None:
     suppress_noisy_loggers()
     setup_logging(level=getattr(logging, _cfg.log_level))
     _cfg.ensure_dirs()
-    from . import __version__
-
     logger.info(
         "starting myelin server",
         extra={
