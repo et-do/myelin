@@ -25,7 +25,7 @@ dependencies = [
     # Local embeddings — turns text into vectors without API calls
     "sentence-transformers>=5.0,<6",
     # MCP server — exposes tools to VS Code Copilot / Claude / Cursor
-    "mcp>=1.27,<2",
+    "mcp>=1.27,<3",
     # Hebbian co-access tracking — lightweight SQLite storage
     "sqlite-utils>=3.38,<4",
     # Data models for memories and metadata
