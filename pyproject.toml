@@ -35,12 +35,12 @@ dependencies = [
 [project.optional-dependencies]
 experimental = [
     # Math utilities for experimental decay curves
-    "numpy>=2.4",
+    "numpy>=2.4,<3",
 ]
 ner = [
     # spaCy NER for typed entity extraction during consolidation
     # Install model separately: uv run python -m spacy download en_core_web_sm
-    "spacy>=3.7",
+    "spacy>=3.7,<4",
 ]
 dev = [
     "pytest>=9.0",

@@ -10,10 +10,17 @@ From the November 2026 repo review. Each branch is squash-merged to `main` via P
 Every bug fix lands with a regression test that fails before the fix.
 
 ### Where things stand (1 Dec 2026)
-1. Released: 0.4.1 (SQLite persistence fix) on top of 0.4.0.
-2. `deps/mcp-2` — committed, ready to push and PR: server runs on mcp 2.x. A `feat:`, so the next release is 0.5.0; no need to release it immediately.
-3. Next: `sentence-transformers` 6 (`deps/sentence-transformers-6`) — needs the benchmark regression gate, because a change in embeddings would lower recall on existing data.
-4. Then `fix/temporal-production` and the order below.
+Released: 0.4.1. Open work is a **stack of branches**, each PR targeting the branch below it:
+
+| Order | Branch | PR base | State |
+|---|---|---|---|
+| 1 | `deps/mcp-2` | `main` | pushed |
+| 2 | `deps/refresh-lock` | `deps/mcp-2` | committed, ready to push |
+| 3 | `deps/sentence-transformers-6` | `deps/refresh-lock` | not started |
+
+Merging a stack with squash merges: merge the bottom PR, then retarget the next PR to `main` and rebase its branch (`git rebase --onto main <old-base-branch> <branch>`, then `git push --force-with-lease`) before merging it. Repeat upwards. Never merge a PR into a branch that has already been squash-merged.
+
+After the stack: `fix/temporal-production` and the order below.
 
 Working rules agreed along the way:
 - Local testing: lint + mypy + the test files a change touches while working; the full suite at most once per branch. CI runs the full suite on every PR.
@@ -119,14 +126,16 @@ Fresh `uv tool install myelin-mcp` / `pip install myelin-mcp` is broken: `mcp>=1
 - [ ] `tests/test_server.py` is a near-copy of `tests/test_mcp.py` (left over from the `server.py` → `mcp.py` rename); merge the handful of unique tests and delete it
 
 ### 9. `deps/upgrade`
-- [ ] Refresh `uv.lock` (7 months stale)
+- [x] `deps/refresh-lock`: `uv lock --upgrade` (125 packages; CI and the benchmark gate were testing torch 2.11 / transformers 5.5 / huggingface-hub 1.x while fresh installs get torch 2.15 / transformers 5.24 / huggingface-hub 2.5). Lint and mypy clean on ruff 0.17 and mypy 2.4; pre-commit ruff pin aligned. Full suite 666 passed; smoke benchmark gate identical to baseline (LME R@1/3/5 91.7%, LoCoMo R@5 86.1%, R@10 95.5%)
+- [x] Optional extras capped like the runtime dependencies (`numpy<3`, `spacy<4`). `numpy` is only imported by `benchmarks/longmemeval/cache.py`; the `experimental` extra may be misnamed — revisit
+- Policy on undeclared ML packages: `torch`, `transformers` and `huggingface-hub` stay undeclared. `sentence-transformers` owns their ranges and Myelin never imports them; the weekly newest-dependencies run covers them
 - [x] `mcp` 1.27 → 2.x (`deps/mcp-2`, `mcp>=2.3,<3`): `FastMCP` → `MCPServer`, server now reports its version in the handshake
 - [x] mcp 2.x runs sync tool handlers on worker threads, so tool calls can overlap: the `store` tool is serialised with a lock (count-before/after, cap eviction and the consolidation trigger assume one store at a time); every store class already has its own lock. Integration test fires overlapping store/recall/pin/decay calls
 - [ ] mcp 2.x pulls in `opentelemetry-api`, `httpx2` and `truststore`. Tracing is a no-op unless the user configures an OpenTelemetry SDK; nothing to do unless install size becomes a complaint
 - [ ] Recall still holds one lock for the whole pipeline, so overlapping recalls queue. Fine for one editor; revisit with `refactor/memory-engine` if concurrent agents become common
 - [x] `sqlite-utils` 4: not upgraded — dependency removed in `fix/sqlite-persistence`
 - [ ] One runtime dependency has a newer major than its cap allows (PyPI, 30 Nov 2026): `sentence-transformers` 6.3.0. `chromadb` 1.5.9, `pydantic` 2.14.4 and `pydantic-settings` 2.16.3 are current within their caps. One PR per major: read its changelog/migration guide, raise the cap, run the suite; `sentence-transformers` 6 also needs the benchmark regression gate (embeddings must not shift)
-- [ ] Then `huggingface-hub` 2.x and `mypy` 2.x
+- [ ] `deps/sentence-transformers-6`: raise the cap to `<7` after reading the 6.0 changelog; benchmark gate must pass (embeddings must not shift)
 - [ ] `myelin --version`
 
 After this, resume the roadmap below.
