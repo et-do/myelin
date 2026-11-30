@@ -25,7 +25,7 @@ dependencies = [
     # Local embeddings — turns text into vectors without API calls
     "sentence-transformers>=5.0,<6",
     # MCP server — exposes tools to VS Code Copilot / Claude / Cursor
-    "mcp>=1.27,<2",
+    "mcp>=2.3,<3",
     # Data models for memories and metadata
     "pydantic>=2.12,<3",
     # Config management (~/.myelin/config.toml)
