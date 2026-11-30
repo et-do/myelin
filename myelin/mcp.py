@@ -372,7 +372,7 @@ def do_recall(
         language=language or None,
         scope=scope or None,
         memory_type=memory_type or None,
-        agent_id=agent_id or None,
+        agent_id=agent_id,
         reference_date=reference_date or datetime.now(UTC),
     )
 
@@ -404,9 +404,13 @@ def do_recall(
         ]
         if missing_pin_ids:
             hc = _get_hippocampus()
-            pinned_memories = hc.get_by_ids(missing_pin_ids)
+            # Pins follow the same boundaries as recall: the caller's
+            # namespace plus shared, and never another project's pins.
             pinned_results = [
-                RecallResult(memory=m, score=2.0) for m in pinned_memories
+                RecallResult(memory=m, score=2.0)
+                for m in hc.get_by_ids(missing_pin_ids)
+                if (m.metadata.agent_id or "") in {agent_id, ""}
+                and (not project or m.metadata.project in {project, None})
             ]
             results = pinned_results + results
 
@@ -714,7 +718,7 @@ def do_debug_recall(
         language=language or None,
         scope=scope or None,
         memory_type=memory_type or None,
-        agent_id=agent_id or None,
+        agent_id=agent_id,
         reference_date=datetime.now(UTC),
     )
     if raw_results:
@@ -852,9 +856,10 @@ def store(
             memory, replace the old memory instead of rejecting.  The
             response will include ``"replaced": <old_parent_id>`` and
             ``"status": "updated"``.
-        agent_id: Namespace identifier for the storing agent or bot.
-            Memories tagged with an agent_id are only returned when the
-            same agent_id is supplied at recall time.
+        agent_id: Namespace of the storing agent or bot.  Memories stored
+            with an agent_id are private to that agent; without one they
+            are shared with every agent.  Defaults to the server's
+            MYELIN_AGENT_ID setting.
         relations: JSON-encoded list of [subject, predicate, object] triples
             to assert as relationship edges immediately, e.g.
             ``'[["AuthService","depends_on","JWTHelper"]]'``.
@@ -874,7 +879,7 @@ def store(
                 tags,
                 source,
                 overwrite,
-                agent_id,
+                agent_id or _cfg.agent_id,
                 relations,
             )
         )
@@ -903,9 +908,9 @@ def recall(
             (episodic/semantic/procedural/prospective).
         reference_date: ISO-8601 date for temporal context
             (e.g. "2026-04-12"). Defaults to now.
-        agent_id: Namespace identifier — only returns memories stored
-            with the same agent_id.  Omit or leave empty to query the
-            global shared namespace.
+        agent_id: Namespace of the calling agent — returns that agent's
+            memories plus shared ones.  Without one, only shared memories
+            are returned.  Defaults to the server's MYELIN_AGENT_ID setting.
 
     Returns:
         JSON array of matching memories with scores.
@@ -919,7 +924,14 @@ def recall(
                 pass
         return json.dumps(
             do_recall(
-                query, n_results, project, language, scope, memory_type, ref, agent_id
+                query,
+                n_results,
+                project,
+                language,
+                scope,
+                memory_type,
+                ref,
+                agent_id or _cfg.agent_id,
             ),
             indent=2,
         )

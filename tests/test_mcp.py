@@ -457,6 +457,83 @@ class TestAgentNamespace:
         results = do_recall("deployment pipeline ArgoCD GitOps")
         assert any(r["id"] == stored_id for r in results)
 
+    def test_agent_recall_includes_shared_memories(self) -> None:
+        shared = do_store("Shared convention: every service logs JSON to stdout")
+        own = do_store(
+            "Agent note: logging for the billing service is sampled at ten percent",
+            agent_id="agent-a",
+        )
+        ids = {r["id"] for r in do_recall("service logging", agent_id="agent-a")}
+        assert {shared["id"], own["id"]} <= ids
+
+    def test_recall_without_agent_id_excludes_agent_memories(self) -> None:
+        do_store(
+            "Agent A private note: the staging cluster lives in eu-west-3",
+            agent_id="agent-a",
+        )
+        assert do_recall("where is the staging cluster") == []
+
+    def test_duplicate_check_is_per_namespace(self) -> None:
+        text = "Our API gateway validates JWT tokens with RS256 from the auth service"
+        a = do_store(text, agent_id="agent-a")
+        b = do_store(text, agent_id="agent-b")
+        assert b["status"] == "stored"
+        assert do_store(text, agent_id="agent-b")["status"] == "rejected"
+
+        replaced = do_store(text, agent_id="agent-b", overwrite=True)
+        assert replaced["replaced"] == b["id"]
+        recalled = do_recall("JWT validation", agent_id="agent-a")
+        assert [r["id"] for r in recalled] == [a["id"]]
+
+    def test_temporal_query_stays_in_namespace(self) -> None:
+        from datetime import UTC, datetime, timedelta
+
+        day = datetime.now(UTC) - timedelta(days=3)
+        do_store(
+            "Agent A private: we agreed to migrate billing to Stripe",
+            agent_id="agent-a",
+            tags=day.strftime("%Y/%m/%d (%a) 10:00"),
+        )
+        query = "what did we decide about billing 3 days ago"
+        assert do_recall(query, agent_id="agent-b") == []
+        assert len(do_recall(query, agent_id="agent-a")) == 1
+
+    def test_pins_respect_namespace_and_project(self) -> None:
+        from myelin.mcp import do_pin
+
+        other_agent = do_store(
+            "Agent A identity: prefers terse answers, works in payments",
+            agent_id="agent-a",
+        )
+        other_project = do_store(
+            "Payments runbook: refunds above 500 EUR need a second approver",
+            project="payments",
+        )
+        shared = do_store("Team rule: never commit directly to the main branch")
+        for stored in (other_agent, other_project, shared):
+            do_pin(stored["id"])
+        do_store(
+            "Search service uses BM25 with a custom analyzer for product titles",
+            agent_id="agent-b",
+            project="search",
+        )
+
+        results = do_recall("search ranking", agent_id="agent-b", project="search")
+        pinned = {r["id"] for r in results if r["pinned"]}
+        assert pinned == {shared["id"]}
+
+    def test_tools_default_to_configured_agent_id(
+        self, tmp_settings: MyelinSettings
+    ) -> None:
+        import json
+
+        from myelin.mcp import recall, store
+
+        configure(tmp_settings.model_copy(update={"agent_id": "editor-bot"}))
+        stored = json.loads(store("The linter config lives in pyproject under ruff"))
+        assert do_recall("linter config") == []
+        assert [r["id"] for r in json.loads(recall("linter config"))] == [stored["id"]]
+
 
 def _backdate(memory_id: str, days: int) -> None:
     """Rewrite a memory's last_accessed so it looks idle for *days*."""

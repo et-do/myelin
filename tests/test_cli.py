@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
 from myelin.cli import main
 from myelin.config import MyelinSettings
-from myelin.mcp import configure
+from myelin.mcp import configure, do_recall
 
 
 @pytest.fixture(autouse=True)
@@ -34,6 +36,27 @@ class TestCmdStatus:
             main()
         out = capsys.readouterr().out
         assert '"memory_count": 0' in out
+
+
+class TestCmdImport:
+    def test_import_keeps_agent_namespace(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        backup = tmp_path / "backup.json"
+        backup.write_text(
+            json.dumps(
+                [
+                    {
+                        "content": "Bot-only note about the nightly reindex job",
+                        "agent_id": "ci-bot",
+                    }
+                ]
+            )
+        )
+        with patch("sys.argv", ["myelin", "import", str(backup)]):
+            main()
+        assert do_recall("nightly reindex job") == []
+        assert len(do_recall("nightly reindex job", agent_id="ci-bot")) == 1
 
 
 class TestCmdDecay:

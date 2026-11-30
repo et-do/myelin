@@ -51,14 +51,18 @@ logger = logging.getLogger(__name__)
 def _matches_where(meta: dict[str, Any], where: dict[str, Any]) -> bool:
     """Check if a metadata dict satisfies a ChromaDB-style where clause.
 
-    Supports simple equality and $and clauses (the only forms we build
+    Supports equality, $in and $and clauses (the only forms we build
     via _build_where).  Used to filter direct-ID gist injection results
     that bypass ChromaDB's where parameter.
     """
     if "$and" in where:
         return all(_matches_where(meta, clause) for clause in where["$and"])
     for key, val in where.items():
-        if meta.get(key) != val:
+        actual = meta.get(key)
+        if isinstance(val, dict):
+            if actual not in val["$in"]:
+                return False
+        elif actual != val:
             return False
     return True
 
@@ -165,6 +169,10 @@ class Hippocampus:
         deleted before the new content is stored.  The returned Memory
         will have ``replaced_id`` set to the parent_id of the deleted
         memory so callers can surface the replacement to users.
+
+        Duplicates are only looked for in the memory's own namespace
+        (``metadata.agent_id``; the shared namespace when unset), so one
+        agent can neither block nor overwrite another agent's memory.
         """
         with self._lock:
             return self._store_impl(content, metadata, overwrite=overwrite)
@@ -175,6 +183,8 @@ class Hippocampus:
         metadata: MemoryMetadata | None = None,
         overwrite: bool = False,
     ) -> Memory | None:
+        meta = metadata or MemoryMetadata()
+
         # Gate check on full content (dedup + length)
         embedding = self._embedder.encode(content).tolist()
 
@@ -184,6 +194,7 @@ class Hippocampus:
             hits = self._collection.query(
                 query_embeddings=[embedding],
                 n_results=1,
+                where={"agent_id": meta.agent_id or ""},
                 include=["distances", "metadatas"],
             )
             if hits["distances"] and hits["distances"][0]:
@@ -201,8 +212,6 @@ class Hippocampus:
                 replaced_id = nearest_parent_id
             else:
                 return None
-
-        meta = metadata or MemoryMetadata()
 
         # PFC schema-consistent encoding: auto-classify if no type provided
         if meta.memory_type is None:
@@ -321,6 +330,10 @@ class Hippocampus:
         reference_date: datetime | None = None,
     ) -> list[RecallResult]:
         """Retrieve memories by semantic similarity with multi-signal re-ranking.
+
+        *agent_id* selects the namespace: ``"x"`` returns agent x's memories
+        plus shared ones, ``""`` returns shared memories only, and ``None``
+        searches every namespace (library and maintenance use).
 
         Retrieval pipeline:
         1. PFC query planning — auto-infer type/scope filters
@@ -671,12 +684,13 @@ class Hippocampus:
                 t_start, t_end = date_range
                 start_ord = t_start.toordinal()
                 end_ord = t_end.toordinal()
-                temporal_where: dict[str, Any] = {
-                    "$and": [
-                        {"session_date": {"$gte": start_ord}},
-                        {"session_date": {"$lte": end_ord}},
-                    ]
-                }
+                temporal_clauses: list[dict[str, Any]] = [
+                    {"session_date": {"$gte": start_ord}},
+                    {"session_date": {"$lte": end_ord}},
+                ]
+                if base_where:
+                    temporal_clauses.append(base_where)
+                temporal_where: dict[str, Any] = {"$and": temporal_clauses}
                 try:
                     temporal_results = self._collection.query(
                         query_embeddings=[embedding],
@@ -1292,13 +1306,20 @@ class Hippocampus:
         }
 
     @staticmethod
-    def _build_where(**filters: str | None) -> dict[str, Any] | None:
-        clauses = {k: v for k, v in filters.items() if v is not None}
+    def _build_where(
+        agent_id: str | None = None, **filters: str | None
+    ) -> dict[str, Any] | None:
+        clauses: list[dict[str, Any]] = [
+            {k: v} for k, v in filters.items() if v is not None
+        ]
+        if agent_id is not None:
+            # An agent sees its own memories plus the shared namespace ("").
+            clauses.append({"agent_id": {"$in": sorted({agent_id, ""})}})
         if not clauses:
             return None
         if len(clauses) == 1:
-            return clauses
-        return {"$and": [{k: v} for k, v in clauses.items()]}
+            return clauses[0]
+        return {"$and": clauses}
 
     def _bump_access(self, memories: list[Memory]) -> None:
         """Increment access count and update timestamp for recalled memories."""
