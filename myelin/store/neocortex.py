@@ -30,15 +30,13 @@ References:
 from __future__ import annotations
 
 import logging
-import sqlite3
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import sqlite_utils
-
 from ..config import MyelinSettings, settings
+from ..sqlite import connect
 
 logger = logging.getLogger(__name__)
 
@@ -53,16 +51,14 @@ class SemanticNetwork:
     ) -> None:
         self._settings = cfg or settings
         path = db_path or (self._settings.data_dir / "neocortex.db")
-        conn = sqlite3.connect(str(path), check_same_thread=False, timeout=5.0)
-        self.db = sqlite_utils.Database(conn)
-        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db = connect(path)
         self._lock = threading.RLock()
         self._ensure_tables()
 
     def close(self) -> None:
-        """Commit pending changes and close the underlying SQLite connection."""
-        self.db.conn.commit()
-        self.db.conn.close()
+        """Close the underlying SQLite connection."""
+        with self._lock:
+            self.db.close()
 
     # ------------------------------------------------------------------
     # Schema
@@ -113,7 +109,7 @@ class SemanticNetwork:
         never downgrades a previously typed entity.
         """
         now = datetime.now(UTC).isoformat()
-        with self._lock:
+        with self._lock, self.db:
             self.db.execute(
                 """INSERT INTO entities (name, entity_type, first_seen, last_seen)
                    VALUES (?, ?, ?, ?)
@@ -164,7 +160,7 @@ class SemanticNetwork:
         On conflict (same subject-predicate-object), the weight is
         incremented — Hebbian "fire together, wire together".
         """
-        with self._lock:
+        with self._lock, self.db:
             # Ensure both entities exist
             self.add_entity(subject)
             self.add_entity(object_)
@@ -304,7 +300,7 @@ class SemanticNetwork:
         """
         end_date = ended or datetime.now(UTC).isoformat()
         s, o = subject.lower(), object_.lower()
-        with self._lock:
+        with self._lock, self.db:
             cursor = self.db.execute(
                 """UPDATE relationships SET valid_to = ?
                    WHERE subject = ? AND predicate = ? AND object = ?
@@ -392,6 +388,6 @@ class SemanticNetwork:
 
     def clear(self) -> None:
         """Remove all entities and relationships."""
-        with self._lock:
+        with self._lock, self.db:
             self.db.execute("DELETE FROM relationships")
             self.db.execute("DELETE FROM entities")

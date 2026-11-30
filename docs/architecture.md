@@ -192,7 +192,7 @@ sqlite3 ~/.myelin/thalamus.db "SELECT * FROM recency ORDER BY last_accessed DESC
 ```
 
 > [!TIP]
-> On Windows, install `sqlite3` via `winget install SQLite.SQLite` or use [DB Browser for SQLite](https://sqlitebrowser.org/) for a GUI. The `sqlite-utils` package (included with Myelin) also works: `sqlite-utils tables ~/.myelin/hebbian.db` and `sqlite-utils rows ~/.myelin/hebbian.db hebbian_links --limit 10`.
+> On Windows, install `sqlite3` via `winget install SQLite.SQLite` or use [DB Browser for SQLite](https://sqlitebrowser.org/) for a GUI. With uv installed, `uvx sqlite-utils tables ~/.myelin/hebbian.db` and `uvx sqlite-utils rows ~/.myelin/hebbian.db co_access --limit 10` also work.
 
 ### Browse the ChromaDB vector store
 
