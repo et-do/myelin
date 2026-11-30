@@ -5,6 +5,7 @@ from datetime import datetime
 import pytest
 
 from myelin.recall.time_cells import (
+    has_relative_temporal_expression,
     parse_session_date,
     parse_temporal_reference,
     recency_boost,
@@ -46,6 +47,28 @@ class TestParseTemporalReference:
         # ~120 days ago = ~Jan 10, ±7 days
         assert start == datetime(2023, 1, 3)
         assert end == datetime(2023, 1, 17)
+
+    def test_yesterday(self) -> None:
+        # Same ±1 day buffer as "1 day ago"
+        result = parse_temporal_reference("What did we decide yesterday?", REF)
+        assert result == (datetime(2023, 5, 8), datetime(2023, 5, 10))
+
+    def test_last_week_is_previous_calendar_week(self) -> None:
+        # REF is Wednesday May 10 → Monday May 1 to Sunday May 7
+        result = parse_temporal_reference("What broke last week?", REF)
+        assert result == (datetime(2023, 5, 1), datetime(2023, 5, 7))
+
+    def test_last_month_is_previous_calendar_month(self) -> None:
+        result = parse_temporal_reference("What shipped last month?", REF)
+        assert result == (datetime(2023, 4, 1), datetime(2023, 4, 30))
+
+    def test_last_month_in_january_is_december(self) -> None:
+        result = parse_temporal_reference("last month", datetime(2024, 1, 15, 9, 30))
+        assert result == (datetime(2023, 12, 1), datetime(2023, 12, 31))
+
+    @pytest.mark.parametrize("query", ["yesterday", "last week", "last month"])
+    def test_relative_phrases_resolve_from_now(self, query: str) -> None:
+        assert has_relative_temporal_expression(f"what happened {query}?")
 
     def test_last_weekday(self) -> None:
         # REF is Wednesday May 10

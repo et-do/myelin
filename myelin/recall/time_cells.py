@@ -6,9 +6,9 @@ During recall, temporal context cues activate time cells that bias
 retrieval toward memories encoded at the matching time point.
 
 Here we parse temporal expressions from queries ("5 days ago",
-"last Tuesday", "two weeks ago") and resolve them to absolute date
-ranges.  Memories whose timestamps fall in the range receive a boost
-during re-ranking.
+"last Tuesday", "two weeks ago", "yesterday", "last month") and resolve
+them to absolute date ranges.  Memories whose timestamps fall in the
+range receive a boost during re-ranking.
 
 References:
     MacDonald, C. J. et al. (2011). Hippocampal "time cells" bridge
@@ -71,6 +71,9 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(rf"{_NUM_OR_WORD}\s+days?\s+ago", re.IGNORECASE), "days"),
     (re.compile(rf"{_NUM_OR_WORD}\s+weeks?\s+ago", re.IGNORECASE), "weeks"),
     (re.compile(rf"{_NUM_OR_WORD}\s+months?\s+ago", re.IGNORECASE), "months"),
+    (re.compile(r"\byesterday\b", re.IGNORECASE), "yesterday"),
+    (re.compile(r"\blast\s+week\b", re.IGNORECASE), "last_week"),
+    (re.compile(r"\blast\s+month\b", re.IGNORECASE), "last_month"),
     (
         re.compile(
             r"last\s+(" + "|".join(_WEEKDAYS.keys()) + r")",
@@ -97,8 +100,8 @@ def has_relative_temporal_expression(query: str) -> bool:
     """Check if *query* contains a relative temporal expression.
 
     Only matches expressions that can be resolved from the current date
-    (e.g. "3 days ago", "last Tuesday").  Named months ("in June") are
-    excluded because they require calendar-year context.
+    (e.g. "3 days ago", "last Tuesday", "yesterday", "last week").  Named
+    months ("in June") are excluded because they require calendar-year context.
     """
     return any(p.search(query) for p in _RELATIVE_PATTERNS)
 
@@ -124,6 +127,23 @@ def parse_temporal_reference(
         m = pattern.search(query)
         if not m:
             continue
+
+        if unit == "yesterday":
+            center = reference_date - timedelta(days=1)
+            return (center - timedelta(days=1), center + timedelta(days=1))
+
+        if unit in ("last_week", "last_month"):
+            today = reference_date.replace(hour=0, minute=0, second=0, microsecond=0)
+            if unit == "last_week":
+                # Previous calendar week, Monday to Sunday
+                this_monday = today - timedelta(days=today.weekday())
+                return (
+                    this_monday - timedelta(days=7),
+                    this_monday - timedelta(days=1),
+                )
+            # Previous calendar month
+            last_day = today.replace(day=1) - timedelta(days=1)
+            return (last_day.replace(day=1), last_day)
 
         if unit == "last_weekday":
             day_name = m.group(1).lower()
