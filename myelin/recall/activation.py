@@ -8,15 +8,13 @@ from __future__ import annotations
 
 import logging
 import math
-import sqlite3
 import threading
 from itertools import combinations
 from pathlib import Path
 
-import sqlite_utils
-
 from ..config import MyelinSettings, settings
 from ..models import RecallResult
+from ..sqlite import connect
 
 logger = logging.getLogger(__name__)
 
@@ -31,16 +29,14 @@ class HebbianTracker:
     ) -> None:
         self._settings = cfg or settings
         path = db_path or (self._settings.data_dir / "hebbian.db")
-        conn = sqlite3.connect(str(path), check_same_thread=False, timeout=5.0)
-        self.db = sqlite_utils.Database(conn)
-        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db = connect(path)
         self._lock = threading.RLock()
         self._ensure_table()
 
     def close(self) -> None:
         """Close the underlying SQLite connection."""
         with self._lock:
-            self.db.conn.close()
+            self.db.close()
 
     def _ensure_table(self) -> None:
         self.db.execute(
@@ -55,7 +51,7 @@ class HebbianTracker:
     def reinforce(self, memory_ids: list[str]) -> None:
         """Strengthen connections between co-retrieved memories."""
         delta = self._settings.hebbian_delta
-        with self._lock:
+        with self._lock, self.db:
             for a, b in combinations(sorted(memory_ids), 2):
                 self.db.execute(
                     """INSERT INTO co_access (id_a, id_b, weight) VALUES (?, ?, ?)
@@ -161,9 +157,8 @@ class HebbianTracker:
                 ).fetchall()
                 if row[0] not in valid_ids or row[1] not in valid_ids
             ]
-            for a, b in stale:
-                self.db.execute(
-                    "DELETE FROM co_access WHERE id_a = ? AND id_b = ?",
-                    [a, b],
+            with self.db:
+                self.db.executemany(
+                    "DELETE FROM co_access WHERE id_a = ? AND id_b = ?", stale
                 )
             return len(stale)

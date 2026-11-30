@@ -9,12 +9,11 @@
 From the November 2026 repo review. Each branch is squash-merged to `main` via PR.
 Every bug fix lands with a regression test that fails before the fix.
 
-### Where things stand (30 Nov 2026)
-1. Merged: schema migrations (#69), agent isolation (#70), dependency caps (#71).
-2. **Release PR (0.4.0) still open** — merging it is what publishes the caps to PyPI and fixes fresh installs.
-3. `ci/test-latest-deps` — committed, ready to push and PR: workflow that tests the newest allowed dependency versions (weekly + manual), Dependabot for `uv.lock` and Actions.
-4. `deps/upgrade` — next. One PR per new major, each raising one cap: `sqlite-utils` 4 (likely smallest), then `mcp` 2 (needs the thread-safety fix), then `sentence-transformers` 6 (needs the benchmark gate).
-5. Then `fix/temporal-production` and the order below.
+### Where things stand (1 Dec 2026)
+1. Released: 0.4.0 (schema migrations, agent isolation, dependency caps). CI now has a weekly newest-dependencies run and Dependabot.
+2. `fix/sqlite-persistence` — committed, ready to push and PR. Found while preparing the `sqlite-utils` 4 upgrade: Hebbian weights were never saved, pins were lost on a kill, and a second server on the same data directory could not write. Worth a prompt 0.4.1.
+3. `deps/upgrade` — next: `mcp` 2 (pins store is now thread-safe; `_store_count` still needs a lock), then `sentence-transformers` 6 (needs the benchmark gate). `sqlite-utils` is gone, so there is nothing to upgrade there.
+4. Then `fix/temporal-production` and the order below.
 
 Working rules agreed along the way:
 - Local testing: lint + mypy + the test files a change touches while working; the full suite at most once per branch. CI runs the full suite on every PR.
@@ -63,6 +62,14 @@ Fresh `uv tool install myelin-mcp` / `pip install myelin-mcp` is broken: `mcp>=1
 - [x] Rule (CONTRIBUTING): one migration per small PR, merged to `main` first; feature branches build on it — one linear schema history
 - Decision: no Alembic. It migrates SQL schemas through SQLAlchemy; the memories live in ChromaDB, which it cannot touch, and the three SQLite files are opened with `sqlite3`/`sqlite-utils`, not SQLAlchemy. It would add two dependencies and still leave the main store on a hand-written runner. Same pattern (ordered, versioned, idempotent steps run on open), sized to what is stored
 - [ ] Only the memory collection is versioned. The SQLite stores (Hebbian, thalamus, entity graph) and the gist collection are not; when one first needs a change, version it with SQLite's built-in `PRAGMA user_version` and run it from the same `migrate()` entry point
+
+### 4c. `fix/sqlite-persistence` — found while reading the `sqlite-utils` 4 changelog
+- [x] Hebbian co-access weights were never committed: the "Hebbian boost" only ever worked within one server session (0 rows on disk even after a clean shutdown)
+- [x] Pins and the entity graph were committed only on clean shutdown; a killed server lost them
+- [x] A running server held a write lock on each SQLite file, so a second server sharing the data directory (a documented setup) got "database is locked"
+- [x] Pins store raised `sqlite3.ProgrammingError` when used from another thread (the decay timer does this)
+- [x] Fix: plain `sqlite3` connections (`myelin/sqlite.py`), every write in `with conn:`; `sqlite-utils` dependency removed — only `execute` was ever used
+- [ ] Each write now commits (~1 ms). Consolidation of a very large store writes one edge at a time; batch it in one transaction if replay time becomes noticeable
 
 ### 4. `fix/agent-isolation` — stacked on `feat/schema-migrations`
 - [x] Namespace semantics decided: recall with an `agent_id` returns that agent's memories plus shared ones; recall without one returns shared only. `Hippocampus.recall(agent_id=None)` still searches everything (benchmarks, maintenance)
@@ -114,8 +121,9 @@ Fresh `uv tool install myelin-mcp` / `pip install myelin-mcp` is broken: `mcp>=1
 ### 9. `deps/upgrade`
 - [ ] Refresh `uv.lock` (7 months stale)
 - [ ] `mcp` 1.27 → 2.x as its own PR (`mcp>=2,<3`, `feat:`): `FastMCP` → `mcp.server.mcpserver.MCPServer` (import, lifespan type hint, constructor) and pass `version=`
-- [ ] mcp 2.x runs sync tool handlers on worker threads: `store/thalamus.py` opens SQLite with the default `check_same_thread=True` and no lock — switch to the `check_same_thread=False` + `RLock` pattern used by `store/neocortex.py` and `recall/activation.py`; guard module counters in `mcp.py` (`_store_count`) with a lock
-- [ ] Three runtime dependencies have a newer major than the caps allow (PyPI, 30 Nov 2026): `mcp` 2.3.0, `sentence-transformers` 6.3.0, `sqlite-utils` 4.2.2. `chromadb` 1.5.9, `pydantic` 2.14.4 and `pydantic-settings` 2.16.3 are current within their caps. One PR per major: read its changelog/migration guide, raise the cap, run the suite; `sentence-transformers` 6 also needs the benchmark regression gate (embeddings must not shift)
+- [ ] mcp 2.x runs sync tool handlers on worker threads: the pins store is thread-safe since `fix/sqlite-persistence`; still to do: guard module counters in `mcp.py` (`_store_count`) with a lock
+- [x] `sqlite-utils` 4: not upgraded — dependency removed in `fix/sqlite-persistence`
+- [ ] Two runtime dependencies have a newer major than the caps allow (PyPI, 30 Nov 2026): `mcp` 2.3.0, `sentence-transformers` 6.3.0. `chromadb` 1.5.9, `pydantic` 2.14.4 and `pydantic-settings` 2.16.3 are current within their caps. One PR per major: read its changelog/migration guide, raise the cap, run the suite; `sentence-transformers` 6 also needs the benchmark regression gate (embeddings must not shift)
 - [ ] Then `huggingface-hub` 2.x and `mypy` 2.x
 - [ ] `myelin --version`
 

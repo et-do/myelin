@@ -39,14 +39,14 @@ References:
 
 from __future__ import annotations
 
+import threading
 from collections import OrderedDict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import sqlite_utils
-
 from ..config import MyelinSettings, settings
+from ..sqlite import connect
 
 
 class ThalamicBuffer:
@@ -59,14 +59,15 @@ class ThalamicBuffer:
     ) -> None:
         self._settings = cfg or settings
         path = db_path or (self._settings.data_dir / "thalamus.db")
-        self.db = sqlite_utils.Database(str(path))
-        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db = connect(path)
+        # Tool calls, the decay timer and model warm-up run on different threads.
+        self._lock = threading.RLock()
         self._ensure_tables()
         self._recency: OrderedDict[str, float] = OrderedDict()
 
     def close(self) -> None:
-        self.db.conn.commit()
-        self.db.conn.close()
+        with self._lock:
+            self.db.close()
 
     # ------------------------------------------------------------------
     # Schema
@@ -98,17 +99,21 @@ class ThalamicBuffer:
         Priority 1 = critical facts (L1).
         """
         now = datetime.now(UTC).isoformat()
-        self.db.execute(
-            """INSERT INTO pinned (memory_id, priority, label, pinned_at)
-               VALUES (?, ?, ?, ?)
-               ON CONFLICT(memory_id)
-               DO UPDATE SET priority = ?, label = ?""",
-            [memory_id, priority, label, now, priority, label],
-        )
+        with self._lock, self.db:
+            self.db.execute(
+                """INSERT INTO pinned (memory_id, priority, label, pinned_at)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT(memory_id)
+                   DO UPDATE SET priority = ?, label = ?""",
+                [memory_id, priority, label, now, priority, label],
+            )
 
     def unpin(self, memory_id: str) -> bool:
         """Remove a pinned memory. Returns True if it existed."""
-        cursor = self.db.execute("DELETE FROM pinned WHERE memory_id = ?", [memory_id])
+        with self._lock, self.db:
+            cursor = self.db.execute(
+                "DELETE FROM pinned WHERE memory_id = ?", [memory_id]
+            )
         return bool(cursor.rowcount > 0)
 
     def get_pinned(self, max_priority: int | None = None) -> list[dict[str, Any]]:
@@ -116,20 +121,18 @@ class ThalamicBuffer:
 
         If max_priority is set, only return pins with priority <= max_priority.
         """
+        sql = "SELECT memory_id, priority, label FROM pinned"
+        params: list[int] = []
         if max_priority is not None:
-            rows = self.db.execute(
-                "SELECT memory_id, priority, label FROM pinned "
-                "WHERE priority <= ? ORDER BY priority",
-                [max_priority],
-            ).fetchall()
-        else:
-            rows = self.db.execute(
-                "SELECT memory_id, priority, label FROM pinned ORDER BY priority"
-            ).fetchall()
+            sql += " WHERE priority <= ?"
+            params.append(max_priority)
+        with self._lock:
+            rows = self.db.execute(sql + " ORDER BY priority", params).fetchall()
         return [{"memory_id": r[0], "priority": r[1], "label": r[2]} for r in rows]
 
     def pinned_count(self) -> int:
-        row = self.db.execute("SELECT COUNT(*) FROM pinned").fetchone()
+        with self._lock:
+            row = self.db.execute("SELECT COUNT(*) FROM pinned").fetchone()
         return int(row[0]) if row else 0
 
     # ------------------------------------------------------------------
@@ -139,15 +142,16 @@ class ThalamicBuffer:
     def touch(self, memory_ids: list[str]) -> None:
         """Update recency buffer with recently accessed memories."""
         now = datetime.now(UTC).timestamp()
-        for mid in memory_ids:
-            # Move to end (most recent)
-            self._recency.pop(mid, None)
-            self._recency[mid] = now
+        with self._lock:
+            for mid in memory_ids:
+                # Move to end (most recent)
+                self._recency.pop(mid, None)
+                self._recency[mid] = now
 
-        # Trim to limit
-        limit = self._settings.thalamus_recency_limit
-        while len(self._recency) > limit:
-            self._recency.popitem(last=False)
+            # Trim to limit
+            limit = self._settings.thalamus_recency_limit
+            while len(self._recency) > limit:
+                self._recency.popitem(last=False)
 
     def get_recent(self, n: int | None = None) -> list[str]:
         """Get recently accessed memory IDs (most recent first)."""
@@ -195,17 +199,19 @@ class ThalamicBuffer:
 
     def cleanup(self, valid_ids: set[str]) -> int:
         """Remove pinned entries referencing deleted memories."""
-        stale = [
-            row[0]
-            for row in self.db.execute("SELECT memory_id FROM pinned").fetchall()
-            if row[0] not in valid_ids
-        ]
-        for mid in stale:
-            self.db.execute("DELETE FROM pinned WHERE memory_id = ?", [mid])
+        with self._lock, self.db:
+            stale = [
+                row[0]
+                for row in self.db.execute("SELECT memory_id FROM pinned").fetchall()
+                if row[0] not in valid_ids
+            ]
+            self.db.executemany(
+                "DELETE FROM pinned WHERE memory_id = ?", [(mid,) for mid in stale]
+            )
 
-        # Also clean recency buffer
-        for mid in list(self._recency):
-            if mid not in valid_ids:
-                del self._recency[mid]
+            # Also clean recency buffer
+            for mid in list(self._recency):
+                if mid not in valid_ids:
+                    del self._recency[mid]
 
         return len(stale)

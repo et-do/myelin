@@ -26,8 +26,6 @@ dependencies = [
     "sentence-transformers>=5.0,<6",
     # MCP server — exposes tools to VS Code Copilot / Claude / Cursor
     "mcp>=1.27,<2",
-    # Hebbian co-access tracking — lightweight SQLite storage
-    "sqlite-utils>=3.38,<4",
     # Data models for memories and metadata
     "pydantic>=2.12,<3",
     # Config management (~/.myelin/config.toml)
