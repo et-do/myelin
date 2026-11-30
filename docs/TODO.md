@@ -16,11 +16,12 @@ Released: 0.4.1. Open work is a **stack of branches**, each PR targeting the bra
 |---|---|---|---|
 | 1 | `deps/mcp-2` | `main` | pushed |
 | 2 | `deps/refresh-lock` | `deps/mcp-2` | committed, ready to push |
-| 3 | `deps/sentence-transformers-6` | `deps/refresh-lock` | not started |
+| 3 | `deps/sentence-transformers-6` | `deps/refresh-lock` | committed, ready to push |
+| 4 | `fix/temporal-production` | `deps/sentence-transformers-6` | next |
 
 Merging a stack with squash merges: merge the bottom PR, then retarget the next PR to `main` and rebase its branch (`git rebase --onto main <old-base-branch> <branch>`, then `git push --force-with-lease`) before merging it. Repeat upwards. Never merge a PR into a branch that has already been squash-merged.
 
-After the stack: `fix/temporal-production` and the order below.
+After the stack: the order below.
 
 Working rules agreed along the way:
 - Local testing: lint + mypy + the test files a change touches while working; the full suite at most once per branch. CI runs the full suite on every PR.
@@ -134,8 +135,8 @@ Fresh `uv tool install myelin-mcp` / `pip install myelin-mcp` is broken: `mcp>=1
 - [ ] mcp 2.x pulls in `opentelemetry-api`, `httpx2` and `truststore`. Tracing is a no-op unless the user configures an OpenTelemetry SDK; nothing to do unless install size becomes a complaint
 - [ ] Recall still holds one lock for the whole pipeline, so overlapping recalls queue. Fine for one editor; revisit with `refactor/memory-engine` if concurrent agents become common
 - [x] `sqlite-utils` 4: not upgraded — dependency removed in `fix/sqlite-persistence`
-- [ ] One runtime dependency has a newer major than its cap allows (PyPI, 30 Nov 2026): `sentence-transformers` 6.3.0. `chromadb` 1.5.9, `pydantic` 2.14.4 and `pydantic-settings` 2.16.3 are current within their caps. One PR per major: read its changelog/migration guide, raise the cap, run the suite; `sentence-transformers` 6 also needs the benchmark regression gate (embeddings must not shift)
-- [ ] `deps/sentence-transformers-6`: raise the cap to `<7` after reading the 6.0 changelog; benchmark gate must pass (embeddings must not shift)
+- [x] All runtime dependencies are on their newest major (1 Dec 2026). `chromadb` 1.5.9, `pydantic` 2.14.4 and `pydantic-settings` 2.16.3 are current within their caps. One PR per major: read its changelog/migration guide, raise the cap, run the suite; `sentence-transformers` 6 also needs the benchmark regression gate (embeddings must not shift)
+- [x] `deps/sentence-transformers-6`: range widened to `>=5.0,<7`, lockfile on 6.3.0. Embeddings and reranker scores bit-identical to 5.7.0 on fixed inputs; full suite 666 passed; smoke gate identical to baseline. No code changes, no re-embedding needed
 - [ ] `myelin --version`
 
 After this, resume the roadmap below.
