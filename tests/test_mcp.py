@@ -594,6 +594,30 @@ class TestRecallCorrectnessRegressions:
         assert [r["id"] for r in results] == [stored["id"]]
 
 
+class TestTemporalRecallForOrdinaryMemories:
+    def test_days_ago_query_prefers_memory_stored_that_day(self) -> None:
+        """No date tag needed: the day a memory was stored is its date."""
+        from datetime import UTC, datetime, timedelta
+
+        from myelin.mcp import _get_hippocampus
+
+        old = do_store("We decided the billing service moves to the new queue")
+        do_store("We decided the billing service keeps its nightly export job")
+        do_store("We decided the billing service gets a second on-call rotation")
+        # Rewrite `old` as if it had been stored three days ago.
+        hc = _get_hippocampus()
+        then = datetime.now(UTC) - timedelta(days=3)
+        hc._collection.update(
+            ids=[old["id"]],
+            metadatas=[
+                {"created_at": then.isoformat(), "session_date": then.toordinal()}
+            ],
+        )
+
+        results = do_recall("what did we decide about billing 3 days ago")
+        assert results[0]["id"] == old["id"]
+
+
 class TestStartupDoesNotWaitForModels:
     """MCP clients give up on a slow handshake; startup took ~26 s before."""
 

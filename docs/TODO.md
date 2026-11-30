@@ -17,7 +17,8 @@ Released: 0.4.1. Open work is a **stack of branches**, each PR targeting the bra
 | 1 | `deps/mcp-2` | `main` | pushed |
 | 2 | `deps/refresh-lock` | `deps/mcp-2` | committed, ready to push |
 | 3 | `deps/sentence-transformers-6` | `deps/refresh-lock` | committed, ready to push |
-| 4 | `fix/temporal-production` | `deps/sentence-transformers-6` | next |
+| 4 | `feat/schema-v3-session-date` | `deps/sentence-transformers-6` | committed, ready to push |
+| 5 | `fix/temporal-production` | `feat/schema-v3-session-date` | next: parse "yesterday", "last week", "last month" |
 
 Merging a stack with squash merges: merge the bottom PR, then retarget the next PR to `main` and rebase its branch (`git rebase --onto main <old-base-branch> <branch>`, then `git push --force-with-lease`) before merging it. Repeat upwards. Never merge a PR into a branch that has already been squash-merged.
 
@@ -96,7 +97,8 @@ Fresh `uv tool install myelin-mcp` / `pip install myelin-mcp` is broken: `mcp>=1
 - [ ] Hebbian links, the entity graph and gist search are still global across agents (ranking signals only; results are filtered). Decide whether they need namespacing — see "User/tenant isolation" under P2
 
 ### 5. `fix/temporal-production`
-- [ ] `session_date` is only set from a `YYYY/MM/DD` tag (benchmark format); derive it from `created_at` so temporal boost and recency work for ordinary memories
+- [x] `session_date` was only set from a `YYYY/MM/DD` tag (benchmark format), so "3 days ago" recall and the recency boost never applied to ordinary memories. Done in `feat/schema-v3-session-date` (its own migration PR, per the rule): memories are dated by the day they were stored unless a date tag says otherwise; schema v3 backfills existing memories; the temporal boost uses the same date
+- Consequence to watch: every production recall now gets the recency gradient (up to +10% for same-day memories, half-life `recency_half_life_days`=180). It was designed that way but had never been active outside benchmarks
 - [ ] Parse "yesterday", "last week", "last month"
 
 ### 6. `test/production-eval`
