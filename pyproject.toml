@@ -23,7 +23,7 @@ dependencies = [
     # Hippocampus — vector similarity for fast semantic retrieval
     "chromadb>=1.5,<2",
     # Local embeddings — turns text into vectors without API calls
-    "sentence-transformers>=5.0,<6",
+    "sentence-transformers>=5.0,<7",
     # MCP server — exposes tools to VS Code Copilot / Claude / Cursor
     "mcp>=1.27,<2",
     # Hebbian co-access tracking — lightweight SQLite storage
