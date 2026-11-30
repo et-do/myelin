@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.4.0](https://github.com/et-do/myelin/compare/v0.3.0...v0.4.0) (2026-11-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* recall without an agent_id no longer returns memories stored with one, and recall with an agent_id now also returns shared memories. See "Upgrade notes" in the README.
+
+### Features
+
+* version the data directory schema and migrate on open ([#69](https://github.com/et-do/myelin/issues/69)) ([751e376](https://github.com/et-do/myelin/commit/751e376d6b6a41b997cc775bc711485b8c6eeed5))
+
+
+### Bug Fixes
+
+* answer MCP initialize before models load ([#67](https://github.com/et-do/myelin/issues/67)) ([ad1e4eb](https://github.com/et-do/myelin/commit/ad1e4eb420ddb07995fe6fa92d179cd8c4cac660))
+* **deps:** cap mcp below 2.0 ([#71](https://github.com/et-do/myelin/issues/71)) ([68ce7bb](https://github.com/et-do/myelin/commit/68ce7bb46f054fb9d642d8db89142e8aacf11370))
+* enforce agent namespaces in recall, dedup and pins ([#70](https://github.com/et-do/myelin/issues/70)) ([01ef8e9](https://github.com/et-do/myelin/commit/01ef8e95c769677e9b6038a25ed5bf5a7e3b19a5))
+* forget removes whole memory and its gists, split over-long paragraphs ([24fa2d4](https://github.com/et-do/myelin/commit/24fa2d410722cad4df4c3a5a06e071931c19f54c))
+* recall diversity per memory not scope, tz-safe temporal queries, pins survive decay ([#66](https://github.com/et-do/myelin/issues/66)) ([dc54174](https://github.com/et-do/myelin/commit/dc5417493276ffc6b4971652f2acfc556bddf6b8))
+* separate smoke/full regression baselines; fix stale reranker import ([ee0569f](https://github.com/et-do/myelin/commit/ee0569f777f804ec8eba68ac43d7dd08cea75adf))
+
+
+### Documentation
+
+* backfill 0.3.0 changelog entries missed in squash merge ([1585437](https://github.com/et-do/myelin/commit/158543756d0b00bc122c614b8b962fecaa67b03e))
+
 ## [0.3.0](https://github.com/et-do/myelin/compare/v0.2.4...v0.3.0) (2026-05-05)
 
 
