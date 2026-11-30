@@ -201,9 +201,16 @@ Create a `.vscode/mcp.json` in the repo:
 **Best for:** Multiple trusted agents sharing one Myelin data directory, each
 working from its own memory pool.
 
-Myelin filters recalls by `agent_id` at the database level — a recall with
-`agent_id="copilot"` will never return a memory stored with `agent_id="ci-bot"`.
-The filter is unconditional once applied.
+Myelin filters recalls by `agent_id` at the database level:
+
+| Recall called with | Returns |
+|---|---|
+| `agent_id="copilot"` | copilot's memories plus shared ones — never `ci-bot`'s |
+| no `agent_id` | shared memories only |
+
+The same boundary applies to the duplicate check (`store` and `overwrite` only
+ever compare against, or replace, memories in the caller's own namespace) and
+to pinned memories.
 
 **However, `agent_id` is not authenticated.** The server accepts whatever
 value the caller supplies. Any agent — or user — that knows another agent's
@@ -219,18 +226,22 @@ not an access-control boundary. It is appropriate when:
 If hard isolation is a requirement, run separate Myelin instances pointing at
 separate data directories.
 
-**To keep agents in their own namespace**, add a line to each agent's
-instructions file (`.github/copilot-instructions.md` or equivalent):
+**To keep an agent in its own namespace**, set `MYELIN_AGENT_ID` in that
+client's MCP config. Each client starts its own server process, so each can
+have its own default, and the model does not need to remember anything:
 
-```markdown
-Always pass agent_id="copilot" on every myelin store and recall call.
+```json
+"env": { "MYELIN_AGENT_ID": "copilot" }
 ```
 
-Without this instruction, an agent may omit `agent_id` and write to the global
-namespace — visible to all callers regardless of `agent_id`.
+An `agent_id` passed on a `store` or `recall` call overrides the default.
+Without either, memories are written to the shared namespace — visible to all
+callers regardless of `agent_id`.
 
-The global namespace (no `agent_id`) is intentional for shared project context
+The shared namespace (no `agent_id`) is intentional for shared project context
 that every agent should see, such as architectural decisions and conventions.
+`myelin import`, `import-md`, `ingest` and the Obsidian/GitHub importers write
+to it.
 
 ```bash
 # Scope a debug-recall diagnostic to one namespace
@@ -568,7 +579,7 @@ Output includes:
 | Tool | Description |
 |---|---|
 | `store` | Encode a memory with context metadata (auto-classifies type, auto-chunks, 500K char limit). Pass `overwrite=true` to replace a near-duplicate instead of rejecting. Pass `agent_id` to store in an isolated namespace. |
-| `recall` | Retrieve by semantic similarity (auto-inferred filters, multi-probe, [Hebbian boost](#hebbian-boost), 10K char limit). Pass `agent_id` to restrict results to that namespace. |
+| `recall` | Retrieve by semantic similarity (auto-inferred filters, multi-probe, [Hebbian boost](#hebbian-boost), 10K char limit). Pass `agent_id` to also search that agent's namespace; without it only shared memories are returned. |
 | `forget` | Remove a specific memory by ID |
 | `pin_memory` | Pin a memory — always included in recall results |
 | `unpin_memory` | Remove a pin |
@@ -603,6 +614,7 @@ All parameters use environment variables with a `MYELIN_` prefix. Defaults work 
 | Parameter | Default | What It Controls |
 |-----------|---------|-----------------|
 | `data_dir` | `~/.myelin` | Where all data lives |
+| `agent_id` | *(empty)* | Default namespace for `store`/`recall` tool calls that pass no `agent_id` (empty = shared) |
 | `default_n_results` | `5` | Results returned per recall |
 | `max_memories` | `0` | Hard memory cap; 0 = unlimited. LRU eviction when exceeded |
 | `consolidation_interval` | `50` | Auto-consolidate every N stores (0 = disabled) |
@@ -645,7 +657,7 @@ uv tool upgrade myelin-mcp
 pip install --upgrade myelin-mcp
 ```
 
-Your existing data directory keeps working across updates. Run `myelin status` after upgrading to verify. While Myelin is pre-1.0, a minor release (`0.X.0`) may change behaviour; those changes are listed under **⚠ BREAKING CHANGES** in the [changelog](CHANGELOG.md).
+Your existing data directory keeps working across updates. Run `myelin status` after upgrading to verify. While Myelin is pre-1.0, a minor release (`0.X.0`) may change behaviour; those changes are listed under **⚠ BREAKING CHANGES** in the [changelog](CHANGELOG.md) and in the notes below.
 
 ### Data migrations
 
@@ -659,15 +671,18 @@ Downgrading: a migrated directory still reads and writes correctly under 0.3.x. 
 
 If a data directory was written by a newer release than the one running, Myelin logs a warning asking you to upgrade rather than modifying the data.
 
-### Backup before major updates
+### Upgrade notes
 
-Before upgrading across major versions, export your data:
+**0.4.0 — agent namespaces are enforced**
 
-```bash
-myelin export backup.json
-# upgrade
-myelin import backup.json
-```
+- `recall` without an `agent_id` now returns shared memories only. It used to return every agent's memories.
+- `recall` with an `agent_id` now also returns shared memories. It used to return only that agent's.
+- The duplicate check and `overwrite` no longer reach across namespaces.
+- If you relied on an un-namespaced recall seeing everything, either stop passing `agent_id` on store (everything is shared), or set `MYELIN_AGENT_ID` per client.
+
+### Backup
+
+For a copy you can restore from, stop the server and copy the data directory. `myelin export backup.json` followed by `myelin import backup.json` is a portable alternative: it re-embeds the content and keeps project, scope, type, tags and `agent_id`, but not access counts, timestamps, pins or the entity graph.
 
 ### Embedding model changes
 

@@ -654,6 +654,7 @@ def cmd_import(args: argparse.Namespace) -> None:
             language=mem.get("language", ""),
             tags=mem.get("tags", ""),
             source=mem.get("source", "import"),
+            agent_id=mem.get("agent_id", ""),
         )
         if result.get("status") == "stored":
             stored += 1

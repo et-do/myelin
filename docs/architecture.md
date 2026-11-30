@@ -261,6 +261,7 @@ All parameters use environment variables with a `MYELIN_` prefix. For common set
 | `thalamus_recency_limit` | `20` | Recency buffer size |
 | `consolidation_interval` | `50` | Queue a background consolidation every N stores (0 = disabled) |
 | `log_level` | `INFO` | Logging verbosity (structured JSON to stderr) |
+| `agent_id` | *(empty)* | Default namespace for `store`/`recall` tool calls that pass no `agent_id` |
 
 ### Background Worker Parameters
 

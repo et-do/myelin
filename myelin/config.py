@@ -14,6 +14,10 @@ class MyelinSettings(BaseSettings):
     embedding_model: str = "all-MiniLM-L6-v2"
     log_level: str = "INFO"
 
+    # Namespace the MCP store/recall tools use when the caller passes no
+    # agent_id.  Set per client in its MCP config; empty = shared namespace.
+    agent_id: str = ""
+
     # Recall defaults
     default_n_results: int = 5
 

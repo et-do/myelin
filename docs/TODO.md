@@ -62,14 +62,14 @@ Fresh `uv tool install myelin-mcp` / `pip install myelin-mcp` is broken: `mcp>=1
 - [ ] Only the memory collection is versioned. The SQLite stores (Hebbian, thalamus, entity graph) and the gist collection are not; when one first needs a change, version it with SQLite's built-in `PRAGMA user_version` and run it from the same `migrate()` entry point
 
 ### 4. `fix/agent-isolation` — stacked on `feat/schema-migrations`
-- [ ] Namespace semantics decided: recall with an `agent_id` returns that agent's memories plus shared ones; recall without one returns shared only. `Hippocampus.recall(agent_id=None)` still searches everything (benchmarks, maintenance)
-- [ ] Duplicate check was global: agent B's store was rejected against agent A's memory, and `overwrite=True` deleted A's memory — now scoped to the caller's namespace
-- [ ] Recall with no `agent_id` returned every agent's memories
-- [ ] Temporal search path ignored agent/project/scope filters
-- [ ] Pinned memories were injected into every recall regardless of agent/project
-- [ ] `MYELIN_AGENT_ID`: per-client default namespace, so identity comes from MCP config instead of the model remembering a parameter
-- [ ] `myelin import` dropped `agent_id`, turning private memories into shared ones on restore
-- [ ] README "Upgrade notes" entry for the behaviour change; commit marked breaking
+- [x] Namespace semantics decided: recall with an `agent_id` returns that agent's memories plus shared ones; recall without one returns shared only. `Hippocampus.recall(agent_id=None)` still searches everything (benchmarks, maintenance)
+- [x] Duplicate check was global: agent B's store was rejected against agent A's memory, and `overwrite=True` deleted A's memory — now scoped to the caller's namespace
+- [x] Recall with no `agent_id` returned every agent's memories
+- [x] Temporal search path ignored agent/project/scope filters
+- [x] Pinned memories were injected into every recall regardless of agent/project
+- [x] `MYELIN_AGENT_ID`: per-client default namespace, so identity comes from MCP config instead of the model remembering a parameter
+- [x] `myelin import` dropped `agent_id`, turning private memories into shared ones on restore
+- [x] README "Upgrade notes" entry for the behaviour change; commit marked breaking
 - [ ] Not re-run: benchmark regression gate. Benchmarks call `Hippocampus.recall` with no `agent_id`, which builds the same filter as before; run it once before the 0.4.0 release
 
 ### 4b. `feat/memory-provenance` — follow-up to agent isolation
