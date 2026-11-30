@@ -12,7 +12,7 @@ Every bug fix lands with a regression test that fails before the fix.
 ### Where things stand (30 Nov 2026)
 1. Merged: schema migrations (#69), agent isolation (#70), dependency caps (#71).
 2. **Release PR (0.4.0) still open** — merging it is what publishes the caps to PyPI and fixes fresh installs.
-3. `ci/test-latest-deps` — committed, ready to push and PR: workflow that tests the newest allowed dependency versions (PR + weekly), Dependabot for `uv.lock` and Actions.
+3. `ci/test-latest-deps` — committed, ready to push and PR: workflow that tests the newest allowed dependency versions (weekly + manual), Dependabot for `uv.lock` and Actions.
 4. `deps/upgrade` — next. One PR per new major, each raising one cap: `sqlite-utils` 4 (likely smallest), then `mcp` 2 (needs the thread-safety fix), then `sentence-transformers` 6 (needs the benchmark gate).
 5. Then `fix/temporal-production` and the order below.
 
@@ -100,7 +100,8 @@ Fresh `uv tool install myelin-mcp` / `pip install myelin-mcp` is broken: `mcp>=1
 - [ ] Coverage floor (`--cov-fail-under`, currently 84%)
 - [ ] mypy in pre-commit; type-check `benchmarks/`
 - [x] Dependabot (`uv` ecosystem + actions), so lockfile updates arrive as PRs and go through CI (done in `ci/test-latest-deps`)
-- [x] `test-latest-deps` job on PRs and weekly: `uv sync --upgrade --extra dev` then the unit suite, so CI tests what users actually install rather than the lockfile (done in `ci/test-latest-deps`; not a required check)
+- [x] `test-latest-deps` job, weekly and manual: `uv sync --upgrade --extra dev` then the unit suite, so CI tests what users actually install rather than the lockfile (done in `ci/test-latest-deps`). Not run per PR: Dependabot PRs already test each lockfile bump through the normal test job
+- [ ] Scheduled-run caveats: GitHub disables schedules after 60 days without repo activity, and failure emails go only to the workflow's last editor — check the Actions tab when cutting a release
 - [ ] Optional: a `--resolution lowest-direct` job to check the declared minimum versions still work
 - [ ] After the first Dependabot PRs arrive: confirm the grouping is not too noisy and that `uv` lockfile PRs pass "Check lockfile is current"
 - [ ] Fix the unclosed-SQLite `ResourceWarning`s in the test run

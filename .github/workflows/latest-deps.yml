@@ -3,12 +3,11 @@ name: Latest dependencies
 # CI installs from uv.lock; users install the newest versions the ranges in
 # pyproject.toml allow.  This workflow tests that second set, so an upstream
 # release that breaks Myelin shows up here instead of in a user's terminal.
-# Not a required check: an upstream break should be visible on a PR, not
-# block an unrelated change.
+# Scheduled only: what it tests changes when upstream publishes, not when
+# this repo changes.  Run it by hand (Actions → Latest dependencies → Run
+# workflow) on a branch that edits dependency ranges.
 
 on:
-  pull_request:
-    branches: [main]
   schedule:
     - cron: "0 5 * * 1" # Mondays 05:00 UTC
   workflow_dispatch:
