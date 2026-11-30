@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/et-do/myelin/compare/v0.4.0...v0.4.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* persist Hebbian weights, pins and the entity graph as they are written ([#79](https://github.com/et-do/myelin/issues/79)) ([c303b43](https://github.com/et-do/myelin/commit/c303b435d360113ec119f82f383bd6de0e863a75))
+
 ## [0.4.0](https://github.com/et-do/myelin/compare/v0.3.0...v0.4.0) (2026-11-30)
 
 
