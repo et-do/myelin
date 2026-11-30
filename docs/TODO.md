@@ -10,10 +10,10 @@ From the November 2026 repo review. Each branch is squash-merged to `main` via P
 Every bug fix lands with a regression test that fails before the fix.
 
 ### Where things stand (30 Nov 2026)
-1. Merged: schema migrations (#69), agent isolation (#70). Release PR proposes 0.4.0.
-2. `fix/deps-cap-mcp` — committed, ready to push and PR. Merge it, then merge the release PR: fresh installs stay broken until a release with the caps is on PyPI.
-3. `ci/test-latest-deps` — next, small: CI job that installs the newest allowed versions instead of the lockfile, so this kind of break is caught automatically. Kept out of the hotfix so a new CI job cannot delay it.
-4. `deps/upgrade` — one PR per new major, each raising one cap: `sqlite-utils` 4 (likely smallest), then `mcp` 2 (needs the thread-safety fix), then `sentence-transformers` 6 (needs the benchmark gate). Decided against folding these into the hotfix: each has its own failure mode and must be revertable on its own.
+1. Merged: schema migrations (#69), agent isolation (#70), dependency caps (#71).
+2. **Release PR (0.4.0) still open** — merging it is what publishes the caps to PyPI and fixes fresh installs.
+3. `ci/test-latest-deps` — committed, ready to push and PR: workflow that tests the newest allowed dependency versions (PR + weekly), Dependabot for `uv.lock` and Actions.
+4. `deps/upgrade` — next. One PR per new major, each raising one cap: `sqlite-utils` 4 (likely smallest), then `mcp` 2 (needs the thread-safety fix), then `sentence-transformers` 6 (needs the benchmark gate).
 5. Then `fix/temporal-production` and the order below.
 
 Working rules agreed along the way:
@@ -30,7 +30,8 @@ Working rules agreed along the way:
 Fresh `uv tool install myelin-mcp` / `pip install myelin-mcp` is broken: `mcp>=1.27` had no upper bound, mcp 2.0 removed `mcp.server.fastmcp`, and CI never saw it because every job installs from `uv.lock` (mcp 1.27.0).
 - [x] Cap `mcp<2` and every other runtime dependency at its next major (`chromadb<2`, `sentence-transformers<6`, `sqlite-utils<4`, `pydantic<3`, `pydantic-settings<3`); `uv.lock` refreshed (pins unchanged)
 - [x] README "Upgrading": upgrades pull new dependencies; workaround for 0.3.0
-- [ ] Merge, then merge the release PR (ships as 0.4.0 together with #69 and #70)
+- [x] Merged (#71)
+- [ ] Merge the release PR (ships as 0.4.0 together with #69 and #70)
 - Why cap first and upgrade later: the cap is a two-line fix for a break users hit today; mcp 2.x changes threading for every tool call and needs its own tested PR (see `deps/upgrade`)
 
 ### 1. `chore/repo-housekeeping`
@@ -98,8 +99,10 @@ Fresh `uv tool install myelin-mcp` / `pip install myelin-mcp` is broken: `mcp>=1
 - [ ] Test matrix for Python 3.11 / 3.12 / 3.13
 - [ ] Coverage floor (`--cov-fail-under`, currently 84%)
 - [ ] mypy in pre-commit; type-check `benchmarks/`
-- [ ] Dependabot (`uv` ecosystem + actions), so lockfile updates arrive as PRs and go through CI
-- [ ] `test-latest-deps` job on PRs and weekly: `uv sync --upgrade --extra dev` then the unit suite, so CI tests what users actually install rather than the lockfile; optionally a `--resolution lowest-direct` job for the declared minimums
+- [x] Dependabot (`uv` ecosystem + actions), so lockfile updates arrive as PRs and go through CI (done in `ci/test-latest-deps`)
+- [x] `test-latest-deps` job on PRs and weekly: `uv sync --upgrade --extra dev` then the unit suite, so CI tests what users actually install rather than the lockfile (done in `ci/test-latest-deps`; not a required check)
+- [ ] Optional: a `--resolution lowest-direct` job to check the declared minimum versions still work
+- [ ] After the first Dependabot PRs arrive: confirm the grouping is not too noisy and that `uv` lockfile PRs pass "Check lockfile is current"
 - [ ] Fix the unclosed-SQLite `ResourceWarning`s in the test run
 - [ ] Speed up the unit suite (~7–9 min for 650 tests): most tests load the embedding model again; share one per session
 - [ ] Flaky `tests/ui/test_graph.py::test_graph_html_served` (connection refused under load: it waits a fixed time for the server thread instead of for the port)
