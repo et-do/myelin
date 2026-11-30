@@ -657,6 +657,8 @@ uv tool upgrade myelin-mcp
 pip install --upgrade myelin-mcp
 ```
 
+Upgrading Myelin also upgrades its dependencies to the newest versions it allows. Releases up to 0.3.0 allowed `mcp` 2.x, which they cannot run on (`ModuleNotFoundError: No module named 'mcp.server.fastmcp'`); upgrade Myelin to fix it, or pin an old release with `uv tool install myelin-mcp==0.3.0 --with "mcp<2"`.
+
 Your existing data directory keeps working across updates. Run `myelin status` after upgrading to verify. While Myelin is pre-1.0, a minor release (`0.X.0`) may change behaviour; those changes are listed under **⚠ BREAKING CHANGES** in the [changelog](CHANGELOG.md) and in the notes below.
 
 ### Data migrations
