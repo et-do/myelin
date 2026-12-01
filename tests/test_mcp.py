@@ -649,32 +649,21 @@ class TestTemporalRecallForOrdinaryMemories:
         assert results[0]["id"] == old["id"]
 
     def test_yesterday_query_prefers_memory_stored_yesterday(self) -> None:
+        """Memories stored today are not "yesterday"."""
         from datetime import datetime, timedelta
 
         from myelin.mcp import _get_hippocampus
 
-        old = do_store("We decided the search service moves to the new index")
-        do_store("We decided the search service keeps its weekly reindex job")
-        do_store("We decided the search service gets a dedicated cache tier")
-        hc = _get_hippocampus()
-        # Five days ago would not match "yesterday"; one day ago must.
+        # Three decisions worded alike; only the last was made yesterday.
+        do_store("We decided search results will boost products that are in stock")
+        do_store("We decided the search team owns the synonym list from now on")
+        old = do_store("We decided search queries are logged without user identifiers")
         then = datetime.now().astimezone() - timedelta(days=1)
-        hc._collection.update(
+        _get_hippocampus()._collection.update(
             ids=[old["id"]],
             metadatas=[
                 {"created_at": then.isoformat(), "session_date": then.toordinal()}
             ],
-        )
-        # Memories stored today fall inside the ±1 day window too, so date the
-        # other two a week back to isolate the effect.
-        week = datetime.now().astimezone() - timedelta(days=7)
-        others = [m["id"] for m in hc.get_all_metadata() if m["id"] != old["id"]]
-        hc._collection.update(
-            ids=others,
-            metadatas=[
-                {"created_at": week.isoformat(), "session_date": week.toordinal()}
-            ]
-            * len(others),
         )
 
         results = do_recall("what did we decide about search yesterday")
