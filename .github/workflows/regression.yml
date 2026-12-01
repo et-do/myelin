@@ -6,6 +6,7 @@ on:
     paths:
       - "myelin/**"
       - "benchmarks/regression/**"
+      - "benchmarks/production/**"
   # Called by publish.yml on tag push (full=true) and by manual workflow_dispatch.
   workflow_call:
     inputs:

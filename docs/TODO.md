@@ -10,12 +10,11 @@ From the November 2026 repo review. Each branch is squash-merged to `main` via P
 Every bug fix lands with a regression test that fails before the fix.
 
 ### Where things stand (2 Dec 2026)
-Released: 0.5.0. Two independent branches, each a PR against `main`:
+Released: 0.5.0. On `main`, unreleased: graph colour fix (#89) — a release PR for 0.5.1 should be open; merge it when convenient.
 
-- `fix/graph-entity-colours` — committed and pushed-ready: graph nodes coloured by the stored entity types.
-- `docs/readme-upgrading` — committed: README "Upgrading" now has patch vs major guidance and no per-release notes; per-release guidance lives only in the changelog (BREAKING CHANGE footers).
+- `test/production-eval` — committed, PR against `main`: production-shaped scenario wired into the regression gate. One end-to-end gate run with the new wiring is in progress; wait for its result before merging.
 
-Next: `test/production-eval`, then the order below.
+Next: the recall misses the scenario exposed (see section 6), then `refactor/memory-engine`.
 
 Working rules agreed along the way:
 - Local testing: lint + mypy + the test files a change touches while working; the full suite at most once per branch. CI runs the full suite on every PR.
@@ -100,7 +99,13 @@ Fresh `uv tool install myelin-mcp` / `pip install myelin-mcp` is broken: `mcp>=1
 - [x] Parse "yesterday" (±1 day, like "1 day ago"), "last week" (previous Monday–Sunday) and "last month" (previous calendar month). "today" is deliberately not parsed: it is too common a word to hang a +0.6 score boost on
 
 ### 6. `test/production-eval`
-- [ ] Production-shaped eval: memories stored through `do_store` with domain scopes, several agents, no date tags; wired into the regression gate
+- [x] Production-shaped eval (`benchmarks/production/`): 34 memories and 37 queries through `do_store`/`do_recall` — broad shared scopes, two projects, two agents plus shared, no date tags, a long runbook, a corrected fact, a forgotten fact, a pin. Deterministic (two runs identical), ~3 min, no downloads; runs first in the regression gate with its own baseline. Baseline: R@1 89.2%, R@5 94.6%; every behaviour category is 100% except paraphrased questions
+- [ ] Recall misses the scenario exposed (paraphrase category: R@1 60%, R@5 80%). Investigate before changing anything — each may be the scenario asking too much or a real ranking weakness:
+  - "what happens when someone hammers the sign-in form" does not return the login rate-limit memory in the top 5 (no shared words with "five attempts per minute … 429")
+  - "how do I undo a bad production release" ranks the rollback memory outside the top 5, behind the deploy overview and the long runbook
+  - a long document's chunks crowd the top results for unrelated questions (the incident runbook ranks first for "rules for writing log lines")
+- [ ] "yesterday" uses a ±1 day window, so everything stored today also gets the temporal boost; consider making it exactly the previous day
+- [ ] Not validated against old releases: the scenario was not run on pre-0.4 code to confirm it fails there (old code no longer installs against current dependencies). Its categories mirror the regression tests that did fail before each fix
 - [ ] A single conversation turn longer than `chunk_max_chars` is still stored as one chunk (tail not embedded); splitting it changes benchmark inputs, so measure before and after
 - [ ] Larger smoke sample (currently 2 LongMemEval questions per category, so one flip moves a category 50 points)
 - [ ] Benchmarks store through a public API instead of `hc._collection.add()` (see "Benchmark parity" below)
