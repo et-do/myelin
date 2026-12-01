@@ -48,8 +48,10 @@ release-please builds the changelog from squash-commit **titles** only.
   `feat:`/`fix:` in it (see CONTRIBUTING.md).
 - Before the maintainer merges a Release PR, compare its changelog with
   `git log <last tag>..main` and say what is missing.
-- Breaking behaviour: `feat!:` / `fix!:` plus a `BREAKING CHANGE:` footer, and
-  an entry under "Upgrade notes" in the README.
+- Breaking behaviour: `feat!:` / `fix!:` plus a `BREAKING CHANGE:` footer that
+  says what changed and what the user must do. The changelog is the only
+  place for per-release notes; the README "Upgrading" section stays
+  version-independent (how to upgrade, back up, and what migrations are).
 - Release fixes for the current version promptly; batch features and
   dependency majors into the next minor.
 

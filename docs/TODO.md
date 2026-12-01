@@ -10,9 +10,10 @@ From the November 2026 repo review. Each branch is squash-merged to `main` via P
 Every bug fix lands with a regression test that fails before the fix.
 
 ### Where things stand (2 Dec 2026)
-Released: 0.5.0. `CLAUDE.md` and the changelog rule are on `main` (#88).
+Released: 0.5.0. Two independent branches, each a PR against `main`:
 
-- `fix/graph-entity-colours` — committed, ready to push and PR against `main`.
+- `fix/graph-entity-colours` — committed and pushed-ready: graph nodes coloured by the stored entity types.
+- `docs/readme-upgrading` — committed: README "Upgrading" now has patch vs major guidance and no per-release notes; per-release guidance lives only in the changelog (BREAKING CHANGE footers).
 
 Next: `test/production-eval`, then the order below.
 
