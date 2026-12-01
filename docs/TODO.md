@@ -6,17 +6,17 @@ What is in progress, what comes next, and the backlog. Finished work is not list
 
 - **Released:** 0.5.0.
 - **On `main`, not yet released:** graph colour fix (#89). The 0.5.1 release PR is open and is being held while more fixes land.
-- **In progress:** `fix/recall-paraphrase` — investigation only so far, nothing committed (see "Next up" 1).
-- **Open branches:** none besides the above.
+- **In progress:** nothing. The reranker investigation finished without a code change (see "Next up" 1).
+- **Open branches:** `docs/readme-contributing` (README points contributors to CONTRIBUTING.md).
 
 ## Next up, in order
 
 One branch and one PR into `main` per item.
 
-1. **`fix/recall-paraphrase` — the reranker demotes correct short memories.** The production scenario scores 60% top-1 / 80% top-5 on paraphrased questions; every other behaviour is 100%. Diagnosis so far:
-   - In three of the four misses the embedding search ranks the right memory first and the cross-encoder (60% of the final score, tuned on long-conversation benchmarks) pushes it down, often in favour of chunks from a long document.
-   - The fourth ("someone hammers the sign-in form" vs a note about "five attempts per minute") is missed by both models: a model limit, to be left as a known miss.
-   - A weight sweep on the scenario is running. Any change must improve the scenario and keep LongMemEval and LoCoMo at baseline (full gate run). If no setting does both, record that and stop.
+1. **Reranker vs short memories — investigated, no change made; needs a structural fix.** The production scenario scores 60% top-1 / 80% top-5 on paraphrased questions; every other behaviour is 100%.
+   - Cause: in three of the four misses the embedding search ranks the right memory first and the cross-encoder (60% of the final score) demotes it, often in favour of chunks from a long document. Ablating every other ranking stage changes nothing. The fourth miss ("someone hammers the sign-in form" vs "five attempts per minute") is missed by both models and stays a known miss.
+   - Lowering the weight is not the fix. At 0.3 the scenario improves (top-1 89.2% → 91.9%, top-5 94.6% → 97.3%) but the gate fails: LongMemEval R@1 91.7% → 83.3%, LoCoMo R@10 95.5% → 91.7%. Below 0.3 the scenario's "several results from one scope" case also breaks. The default stays at 0.6.
+   - Ideas to test, each against the full gate: do not let the reranker demote a clear embedding-search winner (large margin over the runner-up); score a long document's chunks against the reranker separately from short notes; a reranker trained on short passages. Best done after recall is split into stages (item 4), when each score contribution can be seen.
 2. **Entity typing in the default install.** Without the optional `ner` extra, people and organisations are never recognised (stored as `auto`) and anything in CAPS or CamelCase becomes `technology` (`README`, `TODO`, `VS`). Options: a stop-list for common all-caps words; document the `ner` extra as the way to get person/organisation typing.
 3. **"yesterday" window.** It uses ±1 day, so everything stored today also gets the temporal boost. Make it the previous day only, and check the gate.
 4. **`refactor/memory-engine`.**
