@@ -7,7 +7,10 @@ What is in progress, what comes next, and the backlog. Finished work is not list
 - **Released:** 0.5.0.
 - **On `main`, not yet released:** graph colour fix (#89). The 0.5.1 release PR is open and is being held while more fixes land.
 - **In progress:** nothing.
-- **Open branches:** `fix/entity-typing` — committed, PR against `main`.
+- **Open branches:**
+  - `fix/consolidation-idempotent` → `main`: consolidation rebuilds the entity graph instead of adding to it.
+  - `feat/schema-v4-local-dates` → `main`: memories dated by local day (schema v4).
+  - `fix/yesterday-exact` → stacked on `feat/schema-v4-local-dates`: "yesterday" means exactly the previous local day.
 
 ## Next up, in order
 
@@ -16,22 +19,21 @@ One branch and one PR into `main` per item.
 1. **Reranker vs short memories — investigated, no change made; needs a structural fix.** The production scenario scores 60% top-1 / 80% top-5 on paraphrased questions; every other behaviour is 100%.
    - Cause: in three of the four misses the embedding search ranks the right memory first and the cross-encoder (60% of the final score) demotes it, often in favour of chunks from a long document. Ablating every other ranking stage changes nothing. The fourth miss ("someone hammers the sign-in form" vs "five attempts per minute") is missed by both models and stays a known miss.
    - Lowering the weight is not the fix. At 0.3 the scenario improves (top-1 89.2% → 91.9%, top-5 94.6% → 97.3%) but the gate fails: LongMemEval R@1 91.7% → 83.3%, LoCoMo R@10 95.5% → 91.7%. Below 0.3 the scenario's "several results from one scope" case also breaks. The default stays at 0.6.
-   - Ideas to test, each against the full gate: do not let the reranker demote a clear embedding-search winner (large margin over the runner-up); score a long document's chunks against the reranker separately from short notes; a reranker trained on short passages. Best done after recall is split into stages (item 4), when each score contribution can be seen.
+   - Ideas to test, each against the full gate: do not let the reranker demote a clear embedding-search winner (large margin over the runner-up); score a long document's chunks against the reranker separately from short notes; a reranker trained on short passages. Best done after recall is split into stages (item 3), when each score contribution can be seen.
 2. **Entity graph follow-ups** (after `fix/entity-typing`, which stopped `TODO`/`README`-style markers becoming entities and documented the `ner` extra).
    - Existing graphs keep their junk nodes: consolidation only ever adds. Add `myelin consolidate --rebuild` (clear, then replay) — but relations asserted by hand through `store(relations=…)` live in the same tables and must survive it.
    - Every consolidation replays all memories and adds to each edge's weight again, so weights grow with the number of consolidations (it runs every 50 stores), not with real co-occurrence. Entities of forgotten memories also stay. A rebuild-style consolidation fixes both.
    - Two-letter acronyms are noisy (`VS` from "VS Code"); multi-word product names are not recognised without the `ner` extra.
-3. **Dates are in UTC, questions are in local time.** A memory's day is its UTC date, and "yesterday" is resolved against UTC now with a ±1 day window. The window is what hides the mismatch: for a user east of UTC in the morning, their "yesterday" is partly UTC-today. Narrowing "yesterday" to one day (the earlier idea here) would therefore make it wrong for those users. The proper fix is to date memories and resolve time phrases in the machine's local timezone; that changes what `session_date` means, so it needs a migration PR first and a gate run. Until then the ±1 day window stays, with the side effect that memories stored today also match "yesterday".
-4. **`refactor/memory-engine`.**
+3. **`refactor/memory-engine`.**
    - One engine class owning the vector store, Hebbian tracker, pins and entity graph; MCP, CLI, UI and benchmarks become thin clients (today the engine is module globals in `mcp.py`, and the CLI builds a bare `Hippocampus()`).
    - Split the ~530-line recall into named stages that record each score contribution (gives a real `debug-recall` and the "recall audit trail").
    - Name the inline constants (`n * 3`, `min_weight=0.3`, `alpha * 0.5`, …) as settings.
    - `myelin/store/__init__.py` imports the ML stack, so every CLI command pays for it; fix here.
    - Recall holds one lock for the whole pipeline, so overlapping recalls queue.
-5. **`feat/memory-provenance`.**
+4. **`feat/memory-provenance`.**
    - Fill `source` from the MCP handshake's client name when the caller passes none.
    - `myelin reassign --source <client> | --from-agent <id> --to-agent <id>`: metadata-only move between namespaces.
-6. **`ci/hardening`** (each its own small PR).
+5. **`ci/hardening`** (each its own small PR).
    - PR-title check, so a mistyped or hidden-type title is caught before merge (the cause of the 0.5.0 changelog gap).
    - Test matrix for Python 3.11 / 3.12 / 3.13 (CI runs 3.13 only).
    - Speed up the unit suite (~7 min): most tests load the embedding model again; share one per session. Also stops tests reaching the Hugging Face Hub (intermittent failures under parallel runs).
@@ -42,6 +44,8 @@ One branch and one PR into `main` per item.
 ## Things to keep an eye on
 
 - **ChromaDB advisories.** Four open advisories with no patched release (GHSA-f4j7-r4q5-qw2c, GHSA-36p7-vc44-83pf, GHSA-2wm9-hf6c-p5cr, GHSA-xph7-9rjv-w5fr) are allow-listed in `ci.yml` because they are in ChromaDB's HTTP server and Myelin only uses the embedded client. Drop each entry when ChromaDB ships a fix; never add a server or `HttpClient` code path without revisiting.
+- **Timezones.** A memory's day is the local day on the machine that stored it. A data directory shared across timezones therefore mixes local days; fine for one person, approximate for a distributed team.
+- **Temporal boost is a nudge, not a filter.** A memory in the asked-for time window gets +0.6 on a 0–1 score, so a clearly better-matching memory from another day can still rank first.
 - **Recency gradient.** Since 0.5.0 every recall gets up to +10% for same-day memories (180-day half-life). Designed that way, but previously only active in benchmarks.
 - **Scheduled CI.** GitHub disables scheduled workflows after 60 days without repository activity, and failure emails go only to the workflow's last editor. Look at the Actions tab when cutting a release.
 - **Dependabot.** Check the weekly grouped PRs are not too noisy; split the group if a failure is hard to trace.

@@ -51,10 +51,11 @@ class TestParseTemporalReference:
         assert start == datetime(2023, 1, 3)
         assert end == datetime(2023, 1, 17)
 
-    def test_yesterday(self) -> None:
-        # Same ±1 day buffer as "1 day ago"
-        result = parse_temporal_reference("What did we decide yesterday?", REF)
-        assert result == (datetime(2023, 5, 8), datetime(2023, 5, 10))
+    def test_yesterday_is_exactly_the_previous_day(self) -> None:
+        # Not today, and not the day before yesterday
+        ref = datetime(2023, 5, 10, 14, 30)
+        result = parse_temporal_reference("What did we decide yesterday?", ref)
+        assert result == (datetime(2023, 5, 9), datetime(2023, 5, 9))
 
     def test_last_week_is_previous_calendar_week(self) -> None:
         # REF is Wednesday May 10 → Monday May 1 to Sunday May 7

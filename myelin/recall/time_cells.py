@@ -128,12 +128,12 @@ def parse_temporal_reference(
         if not m:
             continue
 
-        if unit == "yesterday":
-            center = reference_date - timedelta(days=1)
-            return (center - timedelta(days=1), center + timedelta(days=1))
-
-        if unit in ("last_week", "last_month"):
+        if unit in ("yesterday", "last_week", "last_month"):
             today = reference_date.replace(hour=0, minute=0, second=0, microsecond=0)
+            if unit == "yesterday":
+                # Exactly the previous local day.  ("N days ago" keeps a
+                # one-day margin: people count days loosely, but not this.)
+                return (today - timedelta(days=1), today - timedelta(days=1))
             if unit == "last_week":
                 # Previous calendar week, Monday to Sunday
                 this_monday = today - timedelta(days=today.weekday())
