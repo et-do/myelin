@@ -1,0 +1,87 @@
+# Myelin — working rules
+
+Python package `myelin-mcp`: a long-term memory MCP server (ChromaDB + local
+embedding models + three small SQLite stores). Users install it from PyPI, and
+their data directories outlive releases. `docs/TODO.md` holds the current plan
+and state — read its "Where things stand" block first and keep it current.
+
+## Commands
+
+```bash
+uv sync --extra dev                        # install (lockfile pins)
+uv run ruff check . && uv run ruff format --diff .    # whole repo, as CI does
+uv run mypy myelin
+uv run pytest <files> -n auto --benchmark-skip        # the files a change touches
+uv run pytest -n auto --benchmark-skip                # full suite, ~7 min
+uv run python -m benchmarks.regression.run            # recall gate, ~45 min
+```
+
+- While working: lint + mypy + the test files the change touches. Full suite
+  at most once per branch; CI runs it on every PR.
+- Run the benchmark gate for anything that can change recall results: the
+  recall pipeline, what gets stored, embedding/reranker dependencies.
+- `tests/ui/test_graph.py::test_graph_html_served` is flaky under load
+  (connection refused). Re-run it alone before treating it as a failure.
+- Every bug fix lands with a regression test that fails before the fix.
+
+## Git and PRs
+
+- The maintainer pushes, opens PRs and merges. Commit locally; do not push.
+  State the exact git commands for their side.
+- Branch from local `main` (or a local branch), never from `origin/...`.
+  Check `git branch -vv` shows no upstream before the first push.
+- Conventional commits. PRs are squash-merged and the PR title becomes the
+  commit message.
+
+## Changelog — one PR into main per changelog entry
+
+release-please builds the changelog from squash-commit **titles** only.
+
+- Each user-visible change is its own PR into `main` with its own `feat:` /
+  `fix:` title. Never put a `feat:`/`fix:` inside a PR titled `chore:`, `ci:`,
+  `docs:`, `test:` or `refactor:` — it vanishes from the release notes.
+- Stacked branches: prefer merging bottom-up into `main` one PR at a time
+  (replay the next branch onto `main` after each squash:
+  `git rebase --onto main <old-base> <branch>`). If a stack is merged down
+  into one PR instead, that PR's description must carry a
+  `BEGIN_COMMIT_OVERRIDE … END_COMMIT_OVERRIDE` block listing every
+  `feat:`/`fix:` in it (see CONTRIBUTING.md).
+- Before the maintainer merges a Release PR, compare its changelog with
+  `git log <last tag>..main` and say what is missing.
+- Breaking behaviour: `feat!:` / `fix!:` plus a `BREAKING CHANGE:` footer, and
+  an entry under "Upgrade notes" in the README.
+- Release fixes for the current version promptly; batch features and
+  dependency majors into the next minor.
+
+## Data and upgrades
+
+- A change to what is stored (metadata keys, when they are set, collection
+  layout) needs a step in `myelin/store/migrations.py`, a `SCHEMA_VERSION`
+  bump and a row in the README "Data migrations" table — as its own small PR,
+  merged before the feature that needs it. Steps are idempotent and additive.
+  `tests/store/test_migrations.py` enforces the layout/version match.
+- SQLite stores (`myelin/sqlite.py`): every write inside `with conn:`, every
+  store guarded by its own lock. Tool calls run on worker threads and several
+  server processes may share one data directory.
+- Agent namespaces: `agent_id=None` at the `Hippocampus` level means "all"
+  (library, benchmarks); the MCP layer passes `""` for shared-only. Any new
+  query path must apply the namespace filter.
+
+## Dependencies
+
+- Runtime dependencies and extras are capped below their next major. Raise a
+  cap in its own PR after reading that release's changelog; run the benchmark
+  gate when the embedding stack moves.
+- Do not declare `torch`, `transformers` or `huggingface-hub`;
+  `sentence-transformers` owns their ranges.
+- `myelin/mcp.py` must import nothing heavy at module level (ML stack loads on
+  first use); a test enforces it. Note `myelin/store/__init__.py` imports the
+  ML stack, so lightweight modules must not import from `myelin.store`.
+- ChromaDB is used embedded only. Four server-side advisories are allow-listed
+  in `ci.yml` on that basis — do not add a ChromaDB server or `HttpClient`
+  code path without revisiting them.
+
+## Style
+
+- Keep the codebase small: prefer removing a dependency or a code path over
+  wrapping it. No planning or analysis documents beyond `docs/TODO.md`.
