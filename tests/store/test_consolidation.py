@@ -159,6 +159,71 @@ class TestReplay:
         weights = [r["weight"] for r in rels if r["object"] == "project alpha"]
         assert any(w >= 2.0 for w in weights)
 
+    def test_replaying_again_does_not_inflate_weights(self) -> None:
+        """Consolidation runs every N stores over all memories; an edge's
+        weight must stay the number of memories the pair shares."""
+        net = self._make_network()
+        memories = [
+            {"content": "Kai Tanaka works on Project Alpha"},
+            {"content": "Kai Tanaka deployed Project Alpha"},
+        ]
+        for _ in range(4):
+            result = replay(memories, net)
+
+        rels = net.get_relationships("kai tanaka", predicate="co_occurs")
+        assert [r["weight"] for r in rels] == [2.0]
+        assert result.relationships_created == 1
+        assert net.relationship_count() == 1
+
+    def test_pair_order_does_not_split_an_edge(self) -> None:
+        net = self._make_network()
+        replay(
+            [
+                {"content": "ChromaDB sits behind FastMCP"},
+                {"content": "FastMCP talks to ChromaDB"},
+            ],
+            net,
+        )
+        rels = net.get_relationships("chromadb", predicate="co_occurs")
+        assert [r["weight"] for r in rels] == [2.0]
+
+    def test_entities_of_removed_memories_disappear(self) -> None:
+        net = self._make_network()
+        kept = {"content": "Kai Tanaka works on Project Alpha"}
+        replay([kept, {"content": "Maria Lopez maintains ChromaDB"}], net)
+        assert net.get_entity("maria lopez") is not None
+
+        replay([kept], net)
+
+        assert net.get_entity("maria lopez") is None
+        assert net.get_entity("chromadb") is None
+        assert net.get_entity("kai tanaka") is not None
+
+    def test_asserted_relationships_survive(self) -> None:
+        """Edges from store(relations=...) are not derived, so not rebuilt."""
+        net = self._make_network()
+        net.add_relationship("AuthService", "JWTHelper", predicate="depends_on")
+
+        replay([{"content": "Kai Tanaka works on Project Alpha"}], net)
+        replay([], net)
+
+        rels = net.get_relationships("authservice")
+        assert [(r["predicate"], r["object"]) for r in rels] == [
+            ("depends_on", "jwthelper")
+        ]
+        assert net.get_entity("jwthelper") is not None
+        assert net.get_entity("kai tanaka") is None
+
+    def test_specific_type_wins_across_memories(self) -> None:
+        net = self._make_network()
+        net.add_entity("kai tanaka", entity_type="person")
+
+        replay([{"content": "Kai Tanaka works on Project Alpha"}], net)
+
+        entity = net.get_entity("kai tanaka")
+        assert entity is not None
+        assert entity["entity_type"] == "person"
+
     def test_empty_memories(self) -> None:
         net = self._make_network()
         result = replay([], net)

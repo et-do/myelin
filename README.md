@@ -479,6 +479,10 @@ STORE (fast, zero-LLM)              RECALL (multi-probe)
 | **Decay Sweep** | TTL pruning of unrehearsed, low-access memories |
 | **Consolidation** | Entity extraction → semantic network (auto-triggers every N stores) |
 
+#### Consolidation (offline)
+
+Consolidation reads every stored memory, extracts the entities it mentions and rebuilds the entity graph from them. Two entities are linked when a memory mentions both, and the link's weight is the number of memories that do. Because the graph is rebuilt from what is currently stored, running consolidation again changes nothing, and entities that only a forgotten memory mentioned drop out. Relationships you assert yourself through the `relations` parameter of `store` are kept as they are.
+
 > For the full step-by-step pipeline walkthrough, neuroscience mapping, and advanced configuration, see [docs/architecture.md](docs/architecture.md).
 
 ---
