@@ -74,6 +74,24 @@ We use [Conventional Commits](https://www.conventionalcommits.org/) to drive aut
 
 Only `feat:`, `fix:`, and breaking changes (`!`) trigger a release and version bump. All other types (including `docs:`, `perf:`, `deps:`, `revert:`) appear hidden in the CHANGELOG but do **not** publish to PyPI. `chore`, `ci`, `refactor`, `test`, `build`, and `style` are never shown and never trigger a release.
 
+#### One PR into `main` = one changelog entry
+
+PRs are squash-merged, and release-please reads only the squash commit's **title** (the PR title). Everything else in the PR is invisible to the changelog. So:
+
+- Each user-visible change gets its own PR into `main`, titled with its own `feat:` / `fix:`.
+- Never fold a `feat:` or `fix:` into a PR whose title is `chore:`, `ci:`, `docs:`, `test:` or `refactor:` — those types are hidden, and the change disappears from the release notes. (This is how 0.3.0 and 0.5.0 each lost entries.)
+- If stacked branches are merged down into one PR anyway, give that PR the most significant type as its title and list the rest in the PR description so release-please picks them up:
+
+  ```
+  BEGIN_COMMIT_OVERRIDE
+  feat: date every memory so time-based recall works without date tags
+  feat(deps): allow sentence-transformers 6
+  fix: understand "yesterday" and "last week" in recall queries
+  END_COMMIT_OVERRIDE
+  ```
+
+- Before merging a Release PR, read its changelog against `git log <last tag>..main`. If something is missing, fix the source PR's description (the override block works after merge too) and let release-please regenerate — do not merge and patch afterwards.
+
 Examples:
 ```
 feat: add TTL-based memory expiration

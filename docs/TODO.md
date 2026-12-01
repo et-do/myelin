@@ -10,21 +10,12 @@ From the November 2026 repo review. Each branch is squash-merged to `main` via P
 Every bug fix lands with a regression test that fails before the fix.
 
 ### Where things stand (2 Dec 2026)
-Released: 0.4.1. On `main` but not yet released: mcp 2.x (#81) — next release is 0.5.0.
+Released: 0.5.0 — mcp 2.x, sentence-transformers 6, refreshed lockfile, schema v3 (every memory dated), "yesterday / last week / last month", `myelin --version`. No open branches except the one below.
 
-Open stack, each PR targeting the branch below it:
+- `docs/changelog-0.5.0-and-claude-md` — committed, ready to push and PR: backfills the 0.5.0 changelog (four entries were lost because the stack was merged as one PR titled `chore(deps):`), adds `CLAUDE.md` and the "one PR into main = one changelog entry" rule to CONTRIBUTING.
+- The GitHub Release page for v0.5.0 has the same gap; edit it by hand from the backfilled changelog.
 
-| Order | Branch | PR base | Contains |
-|---|---|---|---|
-| 1 | `deps/refresh-lock` | `main` | lockfile refresh, sentence-transformers 6, ChromaDB advisory allow-list, schema v3 (date every memory) |
-| 2 | `fix/temporal-production` | `deps/refresh-lock` | "yesterday" / "last week" / "last month"; benchmark gate identical to baseline |
-| 3 | `feat/cli-version` | `fix/temporal-production` | `myelin --version` |
-
-Merging a stack with squash merges: either merge upper PRs down into the branch below first and then merge the bottom one into `main`, or merge the bottom PR and replay the next branch onto `main` (`git rebase --onto main <old-base> <branch>`, `git push --force-with-lease`) before merging it.
-
-GitHub issue "Fresh installs broken by mcp 2.x" (closed): everything done except the optional `--resolution lowest-direct` CI job. mcp 2.x support is merged but reaches users only with the 0.5.0 release.
-
-After the stack: `test/production-eval`, then the order below.
+Next: `test/production-eval`, then the order below.
 
 Working rules agreed along the way:
 - Local testing: lint + mypy + the test files a change touches while working; the full suite at most once per branch. CI runs the full suite on every PR.
@@ -129,7 +120,8 @@ Fresh `uv tool install myelin-mcp` / `pip install myelin-mcp` is broken: `mcp>=1
 - [ ] Speed up the unit suite (~7–9 min for 650 tests): most tests load the embedding model again; share one per session
 - [ ] Flaky `tests/ui/test_graph.py::test_graph_html_served` (connection refused under load: it waits a fixed time for the server thread instead of for the port)
 - [ ] Stop tests reaching the Hugging Face Hub on model load (intermittent `client has been closed` errors under xdist); share one embedder per session or run offline
-- [ ] Add `CLAUDE.md`
+- [x] Add `CLAUDE.md` (project rules: commands, test scope, git/PR workflow, changelog, migrations, dependencies)
+- [ ] PR-title check in CI (conventional-commit lint) so a mistyped or hidden-type title is caught before merge
 - [ ] `tests/test_server.py` is a near-copy of `tests/test_mcp.py` (left over from the `server.py` → `mcp.py` rename); merge the handful of unique tests and delete it
 
 ### 9. `deps/upgrade`

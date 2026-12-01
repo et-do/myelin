@@ -6,6 +6,14 @@
 ### Features
 
 * run on mcp 2.x ([#81](https://github.com/et-do/myelin/issues/81)) ([600caf9](https://github.com/et-do/myelin/commit/600caf91ae453b74c5d1267727110283a6284ce7))
+* date every memory so time-based recall works without date tags; schema v3 backfills existing data on open ([#82](https://github.com/et-do/myelin/issues/82)) ([f1a3b61](https://github.com/et-do/myelin/commit/f1a3b613f176ef0ba3b6ab3f675048d68ec0adad))
+* **deps:** allow sentence-transformers 6 (embeddings are identical to 5.x; no re-embedding needed) ([#82](https://github.com/et-do/myelin/issues/82)) ([f1a3b61](https://github.com/et-do/myelin/commit/f1a3b613f176ef0ba3b6ab3f675048d68ec0adad))
+* add `myelin --version` ([#82](https://github.com/et-do/myelin/issues/82)) ([f1a3b61](https://github.com/et-do/myelin/commit/f1a3b613f176ef0ba3b6ab3f675048d68ec0adad))
+
+
+### Bug Fixes
+
+* understand "yesterday", "last week" and "last month" in recall queries ([#82](https://github.com/et-do/myelin/issues/82)) ([f1a3b61](https://github.com/et-do/myelin/commit/f1a3b613f176ef0ba3b6ab3f675048d68ec0adad))
 
 ## [0.4.1](https://github.com/et-do/myelin/compare/v0.4.0...v0.4.1) (2026-11-30)
 
