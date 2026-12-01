@@ -302,9 +302,12 @@ const ALL_MEMS = APP.all_memories || [];
 const STATS = APP.stats || {};
 
 // ══ Colour palettes ═════════════════════════════════════════════════════════
+// Keys are the entity types consolidation stores (myelin/store/consolidation.py);
+// tests/ui/test_graph.py fails if the two drift apart.  "auto" is a
+// capitalised name that could be a person or an organisation.
 const ET_COLOURS = {
-  concept:"#7c3aed", person:"#0ea5e9", project:"#10b981",
-  tech:"#f59e0b", org:"#ec4899", event:"#f97316",
+  concept:"#7c3aed", technology:"#f59e0b", person:"#0ea5e9",
+  organization:"#ec4899", location:"#10b981", event:"#f97316", auto:"#94a3b8",
 };
 const PROJ_PALETTE = ["#7c3aed","#0ea5e9","#10b981","#f59e0b","#ec4899","#f97316","#06b6d4","#84cc16","#ef4444","#8b5cf6"];
 const MT_COLOURS = { episodic:"#0ea5e9", semantic:"#7c3aed", procedural:"#10b981", prospective:"#f59e0b", general:"#94a3b8" };
@@ -489,7 +492,8 @@ function graphFocus(name){document.getElementById("graphSearch").value=name;gSea
 function updateLegend(){
   document.getElementById("legend-title").textContent=gColorBy==="entity_type"?"Entity Type":gColorBy==="project"?"Project":"Memory Type";
   const items=document.getElementById("legend-items"); items.innerHTML="";
-  const entries=gColorBy==="entity_type"?Object.entries(ET_COLOURS):gColorBy==="project"?Object.entries(projColour).slice(0,8):Object.entries(MT_COLOURS);
+  const present=new Set((G.nodes||[]).map(n=>n.entity_type||"concept"));
+  const entries=gColorBy==="entity_type"?Object.entries(ET_COLOURS).filter(([t])=>present.has(t)):gColorBy==="project"?Object.entries(projColour).slice(0,8):Object.entries(MT_COLOURS);
   entries.forEach(([label,colour])=>{const row=document.createElement("div");row.className="legend-row";row.innerHTML=`<div class="legend-dot" style="background:${colour}"></div><span>${label}</span>`;items.appendChild(row);});
 }
 
