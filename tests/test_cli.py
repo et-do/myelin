@@ -21,6 +21,15 @@ def _isolate(tmp_settings: MyelinSettings, monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr("myelin.store.hippocampus.settings", tmp_settings)
 
 
+class TestVersionFlag:
+    def test_prints_installed_version(self, capsys: pytest.CaptureFixture[str]) -> None:
+        import myelin
+
+        with patch("sys.argv", ["myelin", "--version"]), pytest.raises(SystemExit):
+            main()
+        assert capsys.readouterr().out.strip() == f"myelin-mcp {myelin.__version__}"
+
+
 class TestCmdStatus:
     def test_prints_json_status(self, capsys: pytest.CaptureFixture[str]) -> None:
         with patch("sys.argv", ["myelin", "status"]):
