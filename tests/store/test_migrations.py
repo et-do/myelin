@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, date, datetime
+from collections.abc import Callable
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -42,6 +43,8 @@ _LAYOUTS: dict[int, set[str]] = {
 }
 # v3 added no key: it made session_date present on every memory.
 _LAYOUTS[3] = _LAYOUTS[2]
+# v4 added no key either: it changed which day session_date holds (local).
+_LAYOUTS[4] = _LAYOUTS[3]
 
 
 def test_stored_layout_matches_schema_version(hippocampus: Hippocampus) -> None:
@@ -103,7 +106,10 @@ def test_migrate_marks_shared_memories_and_records_version() -> None:
     assert collection.get(ids=["shared"])["metadatas"][0]["project"] == "web"
 
 
-def test_migrate_dates_untagged_memories_from_created_at() -> None:
+def test_migrate_dates_untagged_memories_from_created_at(
+    set_timezone: Callable[[str], None],
+) -> None:
+    set_timezone("UTC0")
     collection = chromadb.EphemeralClient().create_collection(
         f"v2_{uuid4().hex[:12]}",
         metadata={"hnsw:space": "cosine", "schema_version": 2},
@@ -116,6 +122,7 @@ def test_migrate_dates_untagged_memories_from_created_at() -> None:
             {
                 "agent_id": "",
                 "created_at": "2026-03-05T23:30:00+00:00",
+                "tags": "2023/05/20 (Sat) 02:21",
                 "session_date": date(2023, 5, 20).toordinal(),
             },
         ],
@@ -136,7 +143,47 @@ def test_untagged_memory_is_dated_at_store_time(hippocampus: Hippocampus) -> Non
     memory = hippocampus.store("The staging cluster was resized to six nodes")
     assert memory is not None
     stored = hippocampus._collection.get(ids=[memory.id])["metadatas"][0]
-    assert stored["session_date"] == datetime.now(UTC).toordinal()
+    assert stored["session_date"] == datetime.now().toordinal()  # local day
+
+
+def test_migrate_redates_untagged_memories_in_local_time(
+    set_timezone: Callable[[str], None],
+) -> None:
+    """A v3 directory dated memories by UTC day; v4 uses the local day."""
+    set_timezone("PST8")
+    collection = chromadb.EphemeralClient().create_collection(
+        f"v3_{uuid4().hex[:12]}",
+        metadata={"hnsw:space": "cosine", "schema_version": 3},
+    )
+    stored = "2026-03-06T01:00:00+00:00"  # 17:00 on 5 March in UTC-8
+    collection.add(
+        ids=["evening", "morning", "tagged"],
+        embeddings=[[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]],
+        metadatas=[
+            {"created_at": stored, "session_date": date(2026, 3, 6).toordinal()},
+            {
+                "created_at": "2026-03-06T18:00:00+00:00",  # 10:00 on 6 March
+                "session_date": date(2026, 3, 6).toordinal(),
+            },
+            {
+                "created_at": stored,
+                "tags": "work,2023/05/20 (Sat) 02:21",
+                "session_date": date(2023, 5, 20).toordinal(),
+            },
+        ],
+    )
+
+    migrate(collection)
+    migrate(collection)
+
+    found = collection.get(include=["metadatas"])
+    days = {i: m["session_date"] for i, m in zip(found["ids"], found["metadatas"])}
+    assert days == {
+        "evening": date(2026, 3, 5).toordinal(),
+        "morning": date(2026, 3, 6).toordinal(),
+        "tagged": date(2023, 5, 20).toordinal(),
+    }
+    assert collection.metadata["schema_version"] == SCHEMA_VERSION
 
 
 def test_migrate_is_idempotent() -> None:

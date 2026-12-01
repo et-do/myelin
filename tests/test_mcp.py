@@ -597,7 +597,7 @@ class TestRecallCorrectnessRegressions:
 class TestTemporalRecallForOrdinaryMemories:
     def test_days_ago_query_prefers_memory_stored_that_day(self) -> None:
         """No date tag needed: the day a memory was stored is its date."""
-        from datetime import UTC, datetime, timedelta
+        from datetime import datetime, timedelta
 
         from myelin.mcp import _get_hippocampus
 
@@ -606,7 +606,7 @@ class TestTemporalRecallForOrdinaryMemories:
         do_store("We decided the billing service gets a second on-call rotation")
         # Rewrite `old` as if it had been stored three days ago.
         hc = _get_hippocampus()
-        then = datetime.now(UTC) - timedelta(days=3)
+        then = datetime.now().astimezone() - timedelta(days=3)
         hc._collection.update(
             ids=[old["id"]],
             metadatas=[
@@ -618,7 +618,7 @@ class TestTemporalRecallForOrdinaryMemories:
         assert results[0]["id"] == old["id"]
 
     def test_yesterday_query_prefers_memory_stored_yesterday(self) -> None:
-        from datetime import UTC, datetime, timedelta
+        from datetime import datetime, timedelta
 
         from myelin.mcp import _get_hippocampus
 
@@ -627,7 +627,7 @@ class TestTemporalRecallForOrdinaryMemories:
         do_store("We decided the search service gets a dedicated cache tier")
         hc = _get_hippocampus()
         # Five days ago would not match "yesterday"; one day ago must.
-        then = datetime.now(UTC) - timedelta(days=1)
+        then = datetime.now().astimezone() - timedelta(days=1)
         hc._collection.update(
             ids=[old["id"]],
             metadatas=[
@@ -636,7 +636,7 @@ class TestTemporalRecallForOrdinaryMemories:
         )
         # Memories stored today fall inside the ±1 day window too, so date the
         # other two a week back to isolate the effect.
-        week = datetime.now(UTC) - timedelta(days=7)
+        week = datetime.now().astimezone() - timedelta(days=7)
         others = [m["id"] for m in hc.get_all_metadata() if m["id"] != old["id"]]
         hc._collection.update(
             ids=others,

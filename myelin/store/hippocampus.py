@@ -26,7 +26,8 @@ from ..recall.query_planner import plan as plan_query
 from ..recall.reranker import Neocortex
 from ..recall.time_cells import (
     has_relative_temporal_expression,
-    parse_session_date,
+    memory_day,
+    naive_local,
     parse_temporal_reference,
     recency_boost,
 )
@@ -75,31 +76,6 @@ def _session_key(result: RecallResult) -> str:
     use is a broad domain label ("auth") shared by many unrelated memories.
     """
     return result.memory.metadata.parent_id or result.memory.id
-
-
-def _naive_utc(dt: datetime) -> datetime:
-    """Drop tzinfo (converting to UTC first) so dates compare with session dates.
-
-    ``parse_session_date`` returns naive datetimes; callers such as the MCP
-    server pass an aware ``datetime.now(UTC)``.
-    """
-    if dt.tzinfo is None:
-        return dt
-    return dt.astimezone(UTC).replace(tzinfo=None)
-
-
-def _memory_date(tags: list[str], created_at: datetime) -> datetime:
-    """Day a memory belongs to: an explicit date tag, else the day it was stored.
-
-    Benchmarks and imports tag memories with the date of the original
-    conversation (``YYYY/MM/DD``); ordinary memories carry no such tag and
-    are dated by ``created_at`` (UTC).
-    """
-    for tag in tags:
-        tagged = parse_session_date(tag)
-        if tagged is not None:
-            return tagged
-    return _naive_utc(created_at).replace(hour=0, minute=0, second=0, microsecond=0)
 
 
 class Hippocampus:
@@ -402,7 +378,7 @@ class Hippocampus:
         if reference_date is None and has_relative_temporal_expression(query):
             reference_date = datetime.now(UTC)
         if reference_date is not None:
-            reference_date = _naive_utc(reference_date)
+            reference_date = naive_local(reference_date)
 
         n = min(
             n_results or self._settings.default_n_results,
@@ -516,7 +492,7 @@ class Hippocampus:
                 if date_range:
                     t_start, t_end = date_range
                     for r in recall_results:
-                        day = _memory_date(r.memory.metadata.tags, r.memory.created_at)
+                        day = memory_day(r.memory.metadata.tags, r.memory.created_at)
                         if t_start <= day <= t_end:
                             r.score += self._settings.temporal_boost
 
@@ -879,7 +855,7 @@ class Hippocampus:
             if date_range:
                 t_start, t_end = date_range
                 for r in recall_results:
-                    day = _memory_date(r.memory.metadata.tags, r.memory.created_at)
+                    day = memory_day(r.memory.metadata.tags, r.memory.created_at)
                     if t_start <= day <= t_end:
                         r.score += self._settings.temporal_boost
                 recall_results.sort(key=lambda r: r.score, reverse=True)
@@ -1256,7 +1232,7 @@ class Hippocampus:
     ) -> None:
         """Record the memory's day as an ordinal for time-cell filtering."""
         created_at = datetime.fromisoformat(str(chroma_meta["created_at"]))
-        chroma_meta["session_date"] = _memory_date(tags, created_at).toordinal()
+        chroma_meta["session_date"] = memory_day(tags, created_at).toordinal()
 
     @staticmethod
     def _build_chroma_meta(memory: Memory) -> dict[str, str | int | float]:

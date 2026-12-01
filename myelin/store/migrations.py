@@ -25,9 +25,11 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
+from ..recall.time_cells import memory_day
+
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _BATCH = 2000
 
@@ -73,10 +75,35 @@ def _date_untagged_memories(collection: Any) -> int:
     return len(ids)
 
 
+def _redate_in_local_time(collection: Any) -> int:
+    """v4: untagged memories are dated by the local day they were stored.
+
+    v3 used the UTC day.  Time questions ("yesterday") are asked in local
+    time, so a memory stored at 17:00 in San Francisco belonged to the wrong
+    day.  Memories with a date tag keep the tagged day.
+    """
+    found = collection.get(include=["metadatas"])
+    ids: list[str] = []
+    metadatas: list[dict[str, int]] = []
+    for mid, meta in zip(found["ids"], found["metadatas"] or []):
+        if "created_at" not in meta:
+            continue
+        tags = str(meta.get("tags") or "").split(",")
+        created = datetime.fromisoformat(str(meta["created_at"]))
+        day = memory_day(tags, created).toordinal()
+        if meta.get("session_date") != day:
+            ids.append(mid)
+            metadatas.append({"session_date": day})
+    for i in range(0, len(ids), _BATCH):
+        collection.update(ids=ids[i : i + _BATCH], metadatas=metadatas[i : i + _BATCH])
+    return len(ids)
+
+
 # Step that upgrades the data *to* the keyed version.
 _STEPS: dict[int, Callable[[Any], int]] = {
     2: _mark_shared_namespace,
     3: _date_untagged_memories,
+    4: _redate_in_local_time,
 }
 
 

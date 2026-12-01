@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator
+import time
+from collections.abc import Callable, Generator
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,25 @@ import pytest
 from myelin.config import MyelinSettings
 from myelin.recall.activation import HebbianTracker
 from myelin.store.hippocampus import Hippocampus
+
+
+@pytest.fixture()
+def set_timezone(monkeypatch: pytest.MonkeyPatch) -> Generator[Callable[[str], None]]:
+    """Switch the process's local timezone for one test.
+
+    Takes a POSIX ``TZ`` string, which needs no tz database: the sign is
+    inverted, so ``"PST8"`` is UTC-8 and ``"JST-9"`` is UTC+9.
+    """
+    if not hasattr(time, "tzset"):
+        pytest.skip("needs time.tzset (not available on Windows)")
+
+    def _set(tz: str) -> None:
+        monkeypatch.setenv("TZ", tz)
+        time.tzset()
+
+    yield _set
+    monkeypatch.undo()
+    time.tzset()
 
 
 @pytest.fixture()
