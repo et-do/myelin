@@ -200,6 +200,7 @@ ChromaDB stores embeddings and metadata in `~/.myelin/chroma/`. You can query it
 
 ```python
 import chromadb
+
 client = chromadb.PersistentClient(path="~/.myelin/chroma")
 collection = client.get_collection("memories")
 

@@ -9,11 +9,22 @@
 From the November 2026 repo review. Each branch is squash-merged to `main` via PR.
 Every bug fix lands with a regression test that fails before the fix.
 
-### Where things stand (1 Dec 2026)
-1. Released: 0.4.1 (SQLite persistence fix) on top of 0.4.0.
-2. `deps/mcp-2` — committed, ready to push and PR: server runs on mcp 2.x. A `feat:`, so the next release is 0.5.0; no need to release it immediately.
-3. Next: `sentence-transformers` 6 (`deps/sentence-transformers-6`) — needs the benchmark regression gate, because a change in embeddings would lower recall on existing data.
-4. Then `fix/temporal-production` and the order below.
+### Where things stand (2 Dec 2026)
+Released: 0.4.1. On `main` but not yet released: mcp 2.x (#81) — next release is 0.5.0.
+
+Open stack, each PR targeting the branch below it:
+
+| Order | Branch | PR base | Contains |
+|---|---|---|---|
+| 1 | `deps/refresh-lock` | `main` | lockfile refresh, sentence-transformers 6, ChromaDB advisory allow-list, schema v3 (date every memory) |
+| 2 | `fix/temporal-production` | `deps/refresh-lock` | "yesterday" / "last week" / "last month"; benchmark gate identical to baseline |
+| 3 | `feat/cli-version` | `fix/temporal-production` | `myelin --version` |
+
+Merging a stack with squash merges: either merge upper PRs down into the branch below first and then merge the bottom one into `main`, or merge the bottom PR and replay the next branch onto `main` (`git rebase --onto main <old-base> <branch>`, `git push --force-with-lease`) before merging it.
+
+GitHub issue "Fresh installs broken by mcp 2.x" (closed): everything done except the optional `--resolution lowest-direct` CI job. mcp 2.x support is merged but reaches users only with the 0.5.0 release.
+
+After the stack: `test/production-eval`, then the order below.
 
 Working rules agreed along the way:
 - Local testing: lint + mypy + the test files a change touches while working; the full suite at most once per branch. CI runs the full suite on every PR.
@@ -88,8 +99,9 @@ Fresh `uv tool install myelin-mcp` / `pip install myelin-mcp` is broken: `mcp>=1
 - [ ] Hebbian links, the entity graph and gist search are still global across agents (ranking signals only; results are filtered). Decide whether they need namespacing — see "User/tenant isolation" under P2
 
 ### 5. `fix/temporal-production`
-- [ ] `session_date` is only set from a `YYYY/MM/DD` tag (benchmark format); derive it from `created_at` so temporal boost and recency work for ordinary memories
-- [ ] Parse "yesterday", "last week", "last month"
+- [x] `session_date` was only set from a `YYYY/MM/DD` tag (benchmark format), so "3 days ago" recall and the recency boost never applied to ordinary memories. Done in `feat/schema-v3-session-date` (its own migration PR, per the rule): memories are dated by the day they were stored unless a date tag says otherwise; schema v3 backfills existing memories; the temporal boost uses the same date
+- Consequence to watch: every production recall now gets the recency gradient (up to +10% for same-day memories, half-life `recency_half_life_days`=180). It was designed that way but had never been active outside benchmarks
+- [x] Parse "yesterday" (±1 day, like "1 day ago"), "last week" (previous Monday–Sunday) and "last month" (previous calendar month). "today" is deliberately not parsed: it is too common a word to hang a +0.6 score boost on
 
 ### 6. `test/production-eval`
 - [ ] Production-shaped eval: memories stored through `do_store` with domain scopes, several agents, no date tags; wired into the regression gate
@@ -110,6 +122,8 @@ Fresh `uv tool install myelin-mcp` / `pip install myelin-mcp` is broken: `mcp>=1
 - [x] `test-latest-deps` job, weekly and manual: `uv sync --upgrade --extra dev` then the unit suite, so CI tests what users actually install rather than the lockfile (done in `ci/test-latest-deps`). Not run per PR: Dependabot PRs already test each lockfile bump through the normal test job
 - [ ] Scheduled-run caveats: GitHub disables schedules after 60 days without repo activity, and failure emails go only to the workflow's last editor — check the Actions tab when cutting a release
 - [ ] Optional: a `--resolution lowest-direct` job to check the declared minimum versions still work
+- [ ] ChromaDB has four open advisories with no patched release (GHSA-f4j7-r4q5-qw2c, GHSA-36p7-vc44-83pf, GHSA-2wm9-hf6c-p5cr, GHSA-xph7-9rjv-w5fr; all versions ≤ 1.5.9). All four are in the ChromaDB HTTP server (REST endpoint, auth/RBAC); Myelin uses only the embedded client, so they are allow-listed in the dependency review with that reasoning. Check for a fixed ChromaDB release and drop the allow-list entries then. Never add a code path that runs a ChromaDB server or `HttpClient` without revisiting this
+- [ ] Local lint must match CI: run `ruff format --diff .` and `ruff check .` (whole repo — ruff 0.17 also formats Python code blocks in Markdown), not just the source directories
 - [ ] After the first Dependabot PRs arrive: confirm the grouping is not too noisy and that `uv` lockfile PRs pass "Check lockfile is current"
 - [ ] Fix the unclosed-SQLite `ResourceWarning`s in the test run
 - [ ] Speed up the unit suite (~7–9 min for 650 tests): most tests load the embedding model again; share one per session
@@ -119,15 +133,17 @@ Fresh `uv tool install myelin-mcp` / `pip install myelin-mcp` is broken: `mcp>=1
 - [ ] `tests/test_server.py` is a near-copy of `tests/test_mcp.py` (left over from the `server.py` → `mcp.py` rename); merge the handful of unique tests and delete it
 
 ### 9. `deps/upgrade`
-- [ ] Refresh `uv.lock` (7 months stale)
+- [x] `deps/refresh-lock`: `uv lock --upgrade` (125 packages; CI and the benchmark gate were testing torch 2.11 / transformers 5.5 / huggingface-hub 1.x while fresh installs get torch 2.15 / transformers 5.24 / huggingface-hub 2.5). Lint and mypy clean on ruff 0.17 and mypy 2.4; pre-commit ruff pin aligned. Full suite 666 passed; smoke benchmark gate identical to baseline (LME R@1/3/5 91.7%, LoCoMo R@5 86.1%, R@10 95.5%)
+- [x] Optional extras capped like the runtime dependencies (`numpy<3`, `spacy<4`). `numpy` is only imported by `benchmarks/longmemeval/cache.py`; the `experimental` extra may be misnamed — revisit
+- Policy on undeclared ML packages: `torch`, `transformers` and `huggingface-hub` stay undeclared. `sentence-transformers` owns their ranges and Myelin never imports them; the weekly newest-dependencies run covers them
 - [x] `mcp` 1.27 → 2.x (`deps/mcp-2`, `mcp>=2.3,<3`): `FastMCP` → `MCPServer`, server now reports its version in the handshake
 - [x] mcp 2.x runs sync tool handlers on worker threads, so tool calls can overlap: the `store` tool is serialised with a lock (count-before/after, cap eviction and the consolidation trigger assume one store at a time); every store class already has its own lock. Integration test fires overlapping store/recall/pin/decay calls
 - [ ] mcp 2.x pulls in `opentelemetry-api`, `httpx2` and `truststore`. Tracing is a no-op unless the user configures an OpenTelemetry SDK; nothing to do unless install size becomes a complaint
 - [ ] Recall still holds one lock for the whole pipeline, so overlapping recalls queue. Fine for one editor; revisit with `refactor/memory-engine` if concurrent agents become common
 - [x] `sqlite-utils` 4: not upgraded — dependency removed in `fix/sqlite-persistence`
-- [ ] One runtime dependency has a newer major than its cap allows (PyPI, 30 Nov 2026): `sentence-transformers` 6.3.0. `chromadb` 1.5.9, `pydantic` 2.14.4 and `pydantic-settings` 2.16.3 are current within their caps. One PR per major: read its changelog/migration guide, raise the cap, run the suite; `sentence-transformers` 6 also needs the benchmark regression gate (embeddings must not shift)
-- [ ] Then `huggingface-hub` 2.x and `mypy` 2.x
-- [ ] `myelin --version`
+- [x] All runtime dependencies are on their newest major (1 Dec 2026). `chromadb` 1.5.9, `pydantic` 2.14.4 and `pydantic-settings` 2.16.3 are current within their caps. One PR per major: read its changelog/migration guide, raise the cap, run the suite; `sentence-transformers` 6 also needs the benchmark regression gate (embeddings must not shift)
+- [x] `deps/sentence-transformers-6`: range widened to `>=5.0,<7`, lockfile on 6.3.0. Embeddings and reranker scores bit-identical to 5.7.0 on fixed inputs; full suite 666 passed; smoke gate identical to baseline. No code changes, no re-embedding needed
+- [x] `myelin --version` (`feat/cli-version`)
 
 After this, resume the roadmap below.
 

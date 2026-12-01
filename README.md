@@ -659,7 +659,7 @@ pip install --upgrade myelin-mcp
 
 Upgrading Myelin also upgrades its dependencies to the newest versions it allows. Releases up to 0.3.0 allowed `mcp` 2.x, which they cannot run on (`ModuleNotFoundError: No module named 'mcp.server.fastmcp'`); upgrade Myelin to fix it, or pin an old release with `uv tool install myelin-mcp==0.3.0 --with "mcp<2"`.
 
-Your existing data directory keeps working across updates. Run `myelin status` after upgrading to verify. While Myelin is pre-1.0, a minor release (`0.X.0`) may change behaviour; those changes are listed under **⚠ BREAKING CHANGES** in the [changelog](CHANGELOG.md) and in the notes below.
+Your existing data directory keeps working across updates. Run `myelin --version` and `myelin status` after upgrading to verify. While Myelin is pre-1.0, a minor release (`0.X.0`) may change behaviour; those changes are listed under **⚠ BREAKING CHANGES** in the [changelog](CHANGELOG.md) and in the notes below.
 
 ### Data migrations
 
@@ -668,6 +668,7 @@ The data directory carries a schema version. When a release changes how memories
 | Schema | Since | What the migration does |
 |---|---|---|
 | 2 | 0.4.0 | Marks memories stored without an `agent_id` as shared (`agent_id=""`). Metadata only — nothing is re-embedded. |
+| 3 | 0.5.0 | Dates memories that have no `YYYY/MM/DD` tag by the day they were stored (`session_date`), so time-based recall ("3 days ago") and the recency boost apply to them. Metadata only. |
 
 Downgrading: a migrated directory still reads and writes correctly under 0.3.x. Memories that 0.3.x stores *after* the migration lack the shared marker, so 0.4+ will not return them; if you went back and forth, restore them with `myelin export` → `myelin import` into a fresh data directory.
 

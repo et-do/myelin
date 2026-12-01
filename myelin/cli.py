@@ -9,6 +9,7 @@ import sys
 from datetime import UTC
 from typing import Any
 
+from . import __version__
 from .config import settings
 from .log import setup_logging, suppress_noisy_loggers
 
@@ -788,6 +789,9 @@ def cmd_ingest(args: argparse.Namespace) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="myelin", description="Neuromorphic AI memory"
+    )
+    parser.add_argument(
+        "--version", action="version", version=f"myelin-mcp {__version__}"
     )
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("status", help="Show memory system status")

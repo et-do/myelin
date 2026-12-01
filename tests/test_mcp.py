@@ -594,6 +594,62 @@ class TestRecallCorrectnessRegressions:
         assert [r["id"] for r in results] == [stored["id"]]
 
 
+class TestTemporalRecallForOrdinaryMemories:
+    def test_days_ago_query_prefers_memory_stored_that_day(self) -> None:
+        """No date tag needed: the day a memory was stored is its date."""
+        from datetime import UTC, datetime, timedelta
+
+        from myelin.mcp import _get_hippocampus
+
+        old = do_store("We decided the billing service moves to the new queue")
+        do_store("We decided the billing service keeps its nightly export job")
+        do_store("We decided the billing service gets a second on-call rotation")
+        # Rewrite `old` as if it had been stored three days ago.
+        hc = _get_hippocampus()
+        then = datetime.now(UTC) - timedelta(days=3)
+        hc._collection.update(
+            ids=[old["id"]],
+            metadatas=[
+                {"created_at": then.isoformat(), "session_date": then.toordinal()}
+            ],
+        )
+
+        results = do_recall("what did we decide about billing 3 days ago")
+        assert results[0]["id"] == old["id"]
+
+    def test_yesterday_query_prefers_memory_stored_yesterday(self) -> None:
+        from datetime import UTC, datetime, timedelta
+
+        from myelin.mcp import _get_hippocampus
+
+        old = do_store("We decided the search service moves to the new index")
+        do_store("We decided the search service keeps its weekly reindex job")
+        do_store("We decided the search service gets a dedicated cache tier")
+        hc = _get_hippocampus()
+        # Five days ago would not match "yesterday"; one day ago must.
+        then = datetime.now(UTC) - timedelta(days=1)
+        hc._collection.update(
+            ids=[old["id"]],
+            metadatas=[
+                {"created_at": then.isoformat(), "session_date": then.toordinal()}
+            ],
+        )
+        # Memories stored today fall inside the ±1 day window too, so date the
+        # other two a week back to isolate the effect.
+        week = datetime.now(UTC) - timedelta(days=7)
+        others = [m["id"] for m in hc.get_all_metadata() if m["id"] != old["id"]]
+        hc._collection.update(
+            ids=others,
+            metadatas=[
+                {"created_at": week.isoformat(), "session_date": week.toordinal()}
+            ]
+            * len(others),
+        )
+
+        results = do_recall("what did we decide about search yesterday")
+        assert results[0]["id"] == old["id"]
+
+
 class TestStartupDoesNotWaitForModels:
     """MCP clients give up on a slow handshake; startup took ~26 s before."""
 

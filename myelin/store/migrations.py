@@ -22,11 +22,12 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _BATCH = 2000
 
@@ -49,9 +50,33 @@ def _mark_shared_namespace(collection: Any) -> int:
     return len(ids)
 
 
+def _date_untagged_memories(collection: Any) -> int:
+    """v3: memories without a date tag get ``session_date`` from ``created_at``.
+
+    ``session_date`` (a day ordinal) drives temporal queries and the recency
+    gradient.  It used to be set only from a ``YYYY/MM/DD`` tag, so ordinary
+    memories were invisible to "3 days ago"-style recall.
+    """
+    found = collection.get(include=["metadatas"])
+    ids: list[str] = []
+    metadatas: list[dict[str, int]] = []
+    for mid, meta in zip(found["ids"], found["metadatas"] or []):
+        if "session_date" in meta or "created_at" not in meta:
+            continue
+        created = datetime.fromisoformat(str(meta["created_at"]))
+        if created.tzinfo is not None:
+            created = created.astimezone(UTC)
+        ids.append(mid)
+        metadatas.append({"session_date": created.toordinal()})
+    for i in range(0, len(ids), _BATCH):
+        collection.update(ids=ids[i : i + _BATCH], metadatas=metadatas[i : i + _BATCH])
+    return len(ids)
+
+
 # Step that upgrades the data *to* the keyed version.
 _STEPS: dict[int, Callable[[Any], int]] = {
     2: _mark_shared_namespace,
+    3: _date_untagged_memories,
 }
 
 
