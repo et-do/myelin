@@ -647,8 +647,6 @@ For advanced tuning parameters (boosting weights, spreading activation, maintena
 
 ## Upgrading
 
-### Patch and minor updates (0.x.y)
-
 ```bash
 # uv
 uv tool upgrade myelin-mcp
@@ -657,9 +655,21 @@ uv tool upgrade myelin-mcp
 pip install --upgrade myelin-mcp
 ```
 
-Upgrading Myelin also upgrades its dependencies to the newest versions it allows. Releases up to 0.3.0 allowed `mcp` 2.x, which they cannot run on (`ModuleNotFoundError: No module named 'mcp.server.fastmcp'`); upgrade Myelin to fix it, or pin an old release with `uv tool install myelin-mcp==0.3.0 --with "mcp<2"`.
+Then run `myelin --version` and `myelin status` to verify. Your data directory is kept and, when a release needs it, migrated automatically (see [Data migrations](#data-migrations)). Upgrading Myelin also upgrades its dependencies to the newest versions it allows.
 
-Your existing data directory keeps working across updates. Run `myelin --version` and `myelin status` after upgrading to verify. While Myelin is pre-1.0, a minor release (`0.X.0`) may change behaviour; those changes are listed under **⚠ BREAKING CHANGES** in the [changelog](CHANGELOG.md) and in the notes below.
+What changed in each release, including anything you need to do, is in the [changelog](CHANGELOG.md).
+
+### Patch updates (0.5.0 → 0.5.1)
+
+Bug fixes only. Upgrade and carry on.
+
+### Major updates (0.5 → 0.6 today, 1.x → 2.x after 1.0)
+
+While Myelin is pre-1.0, the middle number is the major version: a `0.X.0` release may change behaviour or the data layout.
+
+1. Read the **⚠ BREAKING CHANGES** entries in the [changelog](CHANGELOG.md) for every release you are skipping. Each one says what changed and what to do.
+2. Back up your data directory (see [Backup](#backup)).
+3. Upgrade, then run `myelin status`: `schema_version` should equal `schema_version_supported`.
 
 ### Data migrations
 
@@ -670,22 +680,15 @@ The data directory carries a schema version. When a release changes how memories
 | 2 | 0.4.0 | Marks memories stored without an `agent_id` as shared (`agent_id=""`). Metadata only — nothing is re-embedded. |
 | 3 | 0.5.0 | Dates memories that have no `YYYY/MM/DD` tag by the day they were stored (`session_date`), so time-based recall ("3 days ago") and the recency boost apply to them. Metadata only. |
 
-Downgrading: a migrated directory still reads and writes correctly under 0.3.x. Memories that 0.3.x stores *after* the migration lack the shared marker, so 0.4+ will not return them; if you went back and forth, restore them with `myelin export` → `myelin import` into a fresh data directory.
+Downgrading is not supported once a directory has been migrated: an older release still opens it, but what it stores afterwards can be missing fields newer releases rely on. Restore your backup instead.
 
 If a data directory was written by a newer release than the one running, Myelin logs a warning asking you to upgrade rather than modifying the data.
 
-### Upgrade notes
-
-**0.4.0 — agent namespaces are enforced**
-
-- `recall` without an `agent_id` now returns shared memories only. It used to return every agent's memories.
-- `recall` with an `agent_id` now also returns shared memories. It used to return only that agent's.
-- The duplicate check and `overwrite` no longer reach across namespaces.
-- If you relied on an un-namespaced recall seeing everything, either stop passing `agent_id` on store (everything is shared), or set `MYELIN_AGENT_ID` per client.
-
 ### Backup
 
-For a copy you can restore from, stop the server and copy the data directory. `myelin export backup.json` followed by `myelin import backup.json` is a portable alternative: it re-embeds the content and keeps project, scope, type, tags and `agent_id`, but not access counts, timestamps, pins or the entity graph.
+Stop the server and copy the data directory (`~/.myelin` unless `MYELIN_DATA_DIR` is set). That copy is a complete backup: restore it by copying it back.
+
+`myelin export backup.json` followed by `myelin import backup.json` is a portable alternative for moving memories between machines or into a fresh directory. It re-embeds the content and keeps project, scope, type, tags and `agent_id`, but not access counts, timestamps, pins or the entity graph.
 
 ### Embedding model changes
 

@@ -10,10 +10,10 @@ From the November 2026 repo review. Each branch is squash-merged to `main` via P
 Every bug fix lands with a regression test that fails before the fix.
 
 ### Where things stand (2 Dec 2026)
-Released: 0.5.0 — mcp 2.x, sentence-transformers 6, refreshed lockfile, schema v3 (every memory dated), "yesterday / last week / last month", `myelin --version`. No open branches except the one below.
+Released: 0.5.0. Two independent branches, each a PR against `main`:
 
-- `docs/changelog-0.5.0-and-claude-md` — committed, ready to push and PR: backfills the 0.5.0 changelog (four entries were lost because the stack was merged as one PR titled `chore(deps):`), adds `CLAUDE.md` and the "one PR into main = one changelog entry" rule to CONTRIBUTING.
-- The GitHub Release page for v0.5.0 has the same gap; edit it by hand from the backfilled changelog.
+- `fix/graph-entity-colours` — committed and pushed-ready: graph nodes coloured by the stored entity types.
+- `docs/readme-upgrading` — committed: README "Upgrading" now has patch vs major guidance and no per-release notes; per-release guidance lives only in the changelog (BREAKING CHANGE footers).
 
 Next: `test/production-eval`, then the order below.
 

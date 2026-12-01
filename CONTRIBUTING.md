@@ -126,7 +126,7 @@ People run Myelin against data directories created by earlier releases, so a cha
   - Ship a migration as its own small PR and merge it before the feature that needs it; then branch the feature from `main`. The schema has one linear history on `main` — never two open branches that each add a version.
   - `tests/store/test_migrations.py` fails if the stored metadata layout changes without a new version, and if a version lacks a step or a README row.
   - A data directory opened by a branch with a newer schema logs a warning when an older branch opens it afterwards, and `myelin status` shows `schema_version` next to `schema_version_supported`. Point `MYELIN_DATA_DIR` at a scratch directory when trying out a branch that migrates.
-- **Behaviour** (what a tool returns or accepts, defaults): mark the commit breaking (`fix!:` / `feat!:` with a `BREAKING CHANGE:` footer) so it lands under "⚠ BREAKING CHANGES" in the changelog, and add an entry to "Upgrade notes" in the README saying what changed and what to do.
+- **Behaviour** (what a tool returns or accepts, defaults): mark the commit breaking (`fix!:` / `feat!:`) and write the `BREAKING CHANGE:` footer for the person upgrading: what changed, and what they need to do. That footer becomes the "⚠ BREAKING CHANGES" entry in the changelog, which is the one place per-release upgrade guidance lives. The README "Upgrading" section holds only instructions that do not change from release to release.
 
 ## Quality Checks
 

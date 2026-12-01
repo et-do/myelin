@@ -27,7 +27,7 @@
 
 ### ⚠ BREAKING CHANGES
 
-* recall without an agent_id no longer returns memories stored with one, and recall with an agent_id now also returns shared memories. See "Upgrade notes" in the README.
+* recall without an `agent_id` now returns shared memories only (it used to return every agent's), and recall with an `agent_id` now also returns shared memories (it used to return only that agent's). The duplicate check and `overwrite` no longer reach across namespaces. What to do: if you relied on an un-namespaced recall seeing everything, either stop passing `agent_id` on store so everything is shared, or set `MYELIN_AGENT_ID` in each client's MCP config.
 
 ### Features
 
