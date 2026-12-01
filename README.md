@@ -644,6 +644,24 @@ For advanced tuning parameters (boosting weights, spreading activation, maintena
 
 ---
 
+### Optional: recognising people, organisations and places
+
+The entity graph (`myelin graph`, and the related-entity boost in recall) is built without any extra models: capitalised or CamelCase identifiers and acronyms become `technology` entities, quoted terms become `concept`, and capitalised names such as "Kai Tanaka" or "Acme Corp" are kept but left untyped (`auto`).
+
+To have names typed as `person`, `organization` or `location`, install the `ner` extra together with spaCy's small English model (about 12 MB):
+
+```bash
+uv tool install "myelin-mcp[ner]" \
+  --with "en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl"
+
+# pip
+pip install "myelin-mcp[ner]" && python -m spacy download en_core_web_sm
+```
+
+Then run `myelin consolidate` to re-type existing entities. The model is general-purpose, so expect some mistakes on technical text (it can label a product name as an organisation).
+
+---
+
 ## Upgrading
 
 ```bash
