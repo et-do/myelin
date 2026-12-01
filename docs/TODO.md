@@ -7,7 +7,7 @@ What is in progress, what comes next, and the backlog. Finished work is not list
 - **Released:** 0.5.0.
 - **On `main`, not yet released:** graph colour fix (#89). The 0.5.1 release PR is open and is being held while more fixes land.
 - **In progress:** nothing.
-- **Open branches:** `fix/entity-typing` — committed, PR against `main`.
+- **Open branches:** `fix/consolidation-idempotent` — committed, PR against `main`.
 
 ## Next up, in order
 
@@ -17,10 +17,10 @@ One branch and one PR into `main` per item.
    - Cause: in three of the four misses the embedding search ranks the right memory first and the cross-encoder (60% of the final score) demotes it, often in favour of chunks from a long document. Ablating every other ranking stage changes nothing. The fourth miss ("someone hammers the sign-in form" vs "five attempts per minute") is missed by both models and stays a known miss.
    - Lowering the weight is not the fix. At 0.3 the scenario improves (top-1 89.2% → 91.9%, top-5 94.6% → 97.3%) but the gate fails: LongMemEval R@1 91.7% → 83.3%, LoCoMo R@10 95.5% → 91.7%. Below 0.3 the scenario's "several results from one scope" case also breaks. The default stays at 0.6.
    - Ideas to test, each against the full gate: do not let the reranker demote a clear embedding-search winner (large margin over the runner-up); score a long document's chunks against the reranker separately from short notes; a reranker trained on short passages. Best done after recall is split into stages (item 4), when each score contribution can be seen.
-2. **Entity graph follow-ups** (after `fix/entity-typing`, which stopped `TODO`/`README`-style markers becoming entities and documented the `ner` extra).
-   - Existing graphs keep their junk nodes: consolidation only ever adds. Add `myelin consolidate --rebuild` (clear, then replay) — but relations asserted by hand through `store(relations=…)` live in the same tables and must survive it.
-   - Every consolidation replays all memories and adds to each edge's weight again, so weights grow with the number of consolidations (it runs every 50 stores), not with real co-occurrence. Entities of forgotten memories also stay. A rebuild-style consolidation fixes both.
+2. **Entity graph follow-ups.**
    - Two-letter acronyms are noisy (`VS` from "VS Code"); multi-word product names are not recognised without the `ner` extra.
+   - The production scenario barely exercises the graph (its plain-prose memories yield 4 edges), so graph changes cannot be judged by it. Add memories with identifiers and questions that depend on related entities.
+   - README anchors `#hebbian-boost` and `#thalamus-overlay` point at table rows and go nowhere; fix with the README restructure.
 3. **Dates are in UTC, questions are in local time.** A memory's day is its UTC date, and "yesterday" is resolved against UTC now with a ±1 day window. The window is what hides the mismatch: for a user east of UTC in the morning, their "yesterday" is partly UTC-today. Narrowing "yesterday" to one day (the earlier idea here) would therefore make it wrong for those users. The proper fix is to date memories and resolve time phrases in the machine's local timezone; that changes what `session_date` means, so it needs a migration PR first and a gate run. Until then the ±1 day window stays, with the side effect that memories stored today also match "yesterday".
 4. **`refactor/memory-engine`.**
    - One engine class owning the vector store, Hebbian tracker, pins and entity graph; MCP, CLI, UI and benchmarks become thin clients (today the engine is module globals in `mcp.py`, and the CLI builds a bare `Hippocampus()`).
@@ -46,7 +46,6 @@ One branch and one PR into `main` per item.
 - **Scheduled CI.** GitHub disables scheduled workflows after 60 days without repository activity, and failure emails go only to the workflow's last editor. Look at the Actions tab when cutting a release.
 - **Dependabot.** Check the weekly grouped PRs are not too noisy; split the group if a failure is hard to trace.
 - **Schema versioning covers the memory collection only.** When a SQLite store (Hebbian, pins, entity graph) or the gist collection first needs a layout change, version it with `PRAGMA user_version` from the same `migrate()` entry point.
-- **Consolidation write cost.** Each graph write commits (~1 ms); batch in one transaction if replay of a very large store becomes slow.
 - **`myelin/ui/graph.html` has no browser test.** Its JavaScript is only checked at string level.
 
 ## Benchmarks and evaluation

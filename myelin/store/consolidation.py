@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections import Counter
 from dataclasses import dataclass
 from itertools import combinations
 from typing import Any
@@ -186,62 +187,64 @@ def extract_entities(text: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+# Placeholder types: "something was named here", not what it is.
+_GENERIC_TYPES = frozenset({"concept", "auto"})
+
+
 @dataclass
 class ConsolidationResult:
     """Summary of a consolidation sweep."""
 
-    memories_replayed: int = 0
-    entities_found: int = 0
-    relationships_created: int = 0
+    memories_replayed: int = 0  # memories that mention at least one entity
+    entities_found: int = 0  # distinct entities across all memories
+    relationships_created: int = 0  # co-occurrence edges now in the network
 
 
 def replay(
     memories: list[dict[str, Any]],
     network: SemanticNetwork,
 ) -> ConsolidationResult:
-    """Replay episodic memories into the semantic network.
+    """Rebuild the semantic network from *all* stored memories.
 
     For each memory:
     1. Extract typed entities using spaCy NER + regex supplement
-    2. Register entities as typed nodes in the semantic network
-    3. Create co-occurrence edges between entities in the same memory
+    2. Collect entities as typed nodes
+    3. Count a co-occurrence for every pair of entities in the same memory
+
+    The network's entities and ``co_occurs`` edges are then replaced with the
+    result, so an edge's weight is the number of memories in which the pair
+    appears — however often consolidation runs.  *memories* must therefore be
+    the complete set, not just the new ones.
 
     This is the hippocampus→neocortex transfer: raw episodes become
     structured associations in the semantic network.
     """
     result = ConsolidationResult()
-    all_new_entities: set[str] = set()
-    rel_count_before = network.relationship_count()
+    entities: dict[str, str] = {}
+    pair_counts: Counter[tuple[str, str]] = Counter()
 
-    # Filter to non-empty content upfront
-    valid_memories = [m for m in memories if m.get("content")]
-    texts = [m["content"] for m in valid_memories]
-
-    if not texts:
-        return result
+    texts = [m["content"] for m in memories if m.get("content")]
 
     # Batch NER extraction — single nlp.pipe() call for all memories
-    per_text_entities = extract_entities_typed(texts)
-
-    for typed_entities in per_text_entities:
+    for typed_entities in extract_entities_typed(texts) if texts else []:
         if not typed_entities:
             continue
 
         result.memories_replayed += 1
 
-        names = [name for name, _ in typed_entities]
-
-        # Register entities with inferred types
         for name, etype in typed_entities:
-            network.add_entity(name, entity_type=etype)
-            all_new_entities.add(name)
+            # A specific type beats a generic one, whichever memory it is in.
+            if etype not in _GENERIC_TYPES or name not in entities:
+                entities[name] = etype
 
-        # Co-occurrence edges: every pair of entities in the same memory
-        for a, b in combinations(names, 2):
-            network.add_relationship(a, b, predicate="co_occurs", weight=1.0)
+        # One undirected edge per pair: sort so (a, b) and (b, a) are the same.
+        names = sorted({name for name, _ in typed_entities})
+        pair_counts.update(combinations(names, 2))
 
-    result.entities_found = len(all_new_entities)
-    result.relationships_created = network.relationship_count() - rel_count_before
+    network.replace_co_occurrence(entities, pair_counts)
+
+    result.entities_found = len(entities)
+    result.relationships_created = len(pair_counts)
 
     logger.info(
         "consolidation complete",

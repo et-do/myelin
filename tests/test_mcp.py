@@ -228,6 +228,37 @@ class TestDoConsolidate:
         assert result["memories_replayed"] >= 1
         assert result["entities_found"] >= 1
 
+    def test_consolidating_repeatedly_changes_nothing(self) -> None:
+        """Auto-consolidation replays everything every N stores."""
+        from myelin.mcp import _get_neocortex
+
+        do_store("Kai Tanaka reviewed the OAuth migration for Project Alpha")
+        do_store("Project Alpha uses JWT tokens designed by Kai Tanaka")
+        first = do_consolidate()
+        net = _get_neocortex()
+        edges = net.db.execute("SELECT * FROM relationships ORDER BY 1, 3").fetchall()
+
+        for _ in range(3):
+            assert do_consolidate() == first
+
+        again = net.db.execute("SELECT * FROM relationships ORDER BY 1, 3").fetchall()
+        assert again == edges
+        assert max(row[3] for row in edges) == 2.0
+
+    def test_forgotten_memory_leaves_the_graph_on_consolidation(self) -> None:
+        from myelin.mcp import _get_neocortex
+
+        do_store("Kai Tanaka reviewed the OAuth migration for Project Alpha")
+        gone = do_store("Maria Lopez maintains the ChromaDB cluster for search")
+        do_consolidate()
+        assert _get_neocortex().get_entity("maria lopez") is not None
+
+        do_forget(gone["id"])
+        do_consolidate()
+
+        assert _get_neocortex().get_entity("maria lopez") is None
+        assert _get_neocortex().get_entity("kai tanaka") is not None
+
 
 class TestEndToEnd:
     def test_store_recall_forget_cycle(self) -> None:
