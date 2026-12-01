@@ -50,7 +50,6 @@ One branch and one PR into `main` per item.
 - **Scheduled CI.** GitHub disables scheduled workflows after 60 days without repository activity, and failure emails go only to the workflow's last editor. Look at the Actions tab when cutting a release.
 - **Dependabot.** Check the weekly grouped PRs are not too noisy; split the group if a failure is hard to trace.
 - **Schema versioning covers the memory collection only.** When a SQLite store (Hebbian, pins, entity graph) or the gist collection first needs a layout change, version it with `PRAGMA user_version` from the same `migrate()` entry point.
-- **Consolidation write cost.** Each graph write commits (~1 ms); batch in one transaction if replay of a very large store becomes slow.
 - **`myelin/ui/graph.html` has no browser test.** Its JavaScript is only checked at string level.
 
 ## Benchmarks and evaluation

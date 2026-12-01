@@ -175,6 +175,55 @@ class SemanticNetwork:
                 [s, predicate, o, weight, valid_from, valid_to, weight],
             )
 
+    def replace_co_occurrence(
+        self,
+        entities: dict[str, str],
+        pair_counts: dict[tuple[str, str], int],
+    ) -> None:
+        """Replace everything derived from memory content, in one transaction.
+
+        The entity list and the ``co_occurs`` edges are a function of the
+        memories currently stored, so consolidation rewrites them instead of
+        adding to them: running it again changes nothing, and entities that
+        only a forgotten memory mentioned disappear.
+
+        Relationships with any other predicate were asserted explicitly
+        (``store(relations=...)``) and are kept, as are the entities they
+        mention.  ``co_occurs`` is reserved for derived edges.
+
+        *entities* maps name to type; *pair_counts* maps a sorted
+        ``(name, name)`` pair to the number of memories containing both.
+        """
+        now = datetime.now(UTC).isoformat()
+        with self._lock, self.db:
+            self.db.execute("DELETE FROM relationships WHERE predicate = 'co_occurs'")
+            self.db.executemany(
+                """INSERT INTO entities (name, entity_type, first_seen, last_seen)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT(name) DO UPDATE SET
+                       last_seen = excluded.last_seen,
+                       entity_type = CASE
+                           WHEN excluded.entity_type NOT IN ('concept', 'auto')
+                           THEN excluded.entity_type
+                           ELSE entity_type
+                       END""",
+                [(name, etype, now, now) for name, etype in entities.items()],
+            )
+            self.db.executemany(
+                """INSERT INTO relationships (subject, predicate, object, weight)
+                   VALUES (?, 'co_occurs', ?, ?)""",
+                [(a, b, float(count)) for (a, b), count in pair_counts.items()],
+            )
+            # Every entity found in a memory now carries this call's timestamp;
+            # drop the rest unless an asserted relationship still names them.
+            self.db.execute(
+                """DELETE FROM entities
+                   WHERE last_seen != ?
+                     AND name NOT IN (SELECT subject FROM relationships)
+                     AND name NOT IN (SELECT object FROM relationships)""",
+                [now],
+            )
+
     def get_relationships(
         self,
         entity: str,
