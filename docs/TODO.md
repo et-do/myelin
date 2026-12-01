@@ -89,6 +89,11 @@ Fresh `uv tool install myelin-mcp` / `pip install myelin-mcp` is broken: `mcp>=1
 - [ ] `myelin reassign --source <client> | --from-agent <id> --to-agent <id>`: metadata-only move between namespaces (the route for "these shared memories turned out to belong to one agent")
 - [ ] Hebbian links, the entity graph and gist search are still global across agents (ranking signals only; results are filtered). Decide whether they need namespacing — see "User/tenant isolation" under P2
 
+### 4d. `fix/graph-entity-colours` — reported from the graph UI: every node looked like one entity type
+- [x] Display bug, not storage: the page coloured `concept / person / project / tech / org / event`, but consolidation stores `concept / technology / person / organization / location / event / auto`. Every unmatched type fell back to the "concept" colour. Colour keys now match what is stored, the legend lists only types present, and a test fails if the two vocabularies drift
+- [ ] Entity typing quality without the `ner` extra (the default install): people and organisations are never recognised — capitalised names are stored as `auto`, and anything in CAPS or CamelCase becomes `technology` (so `README`, `TODO` and `VS` are "technologies"). Options: a small stop-list for common all-caps words; resolve `auto` when the `ner` extra is present; document the `ner` extra as the way to get person/org typing
+- [ ] `myelin/ui/graph.html` has no browser test; the page's JavaScript is only checked by a string-level test
+
 ### 5. `fix/temporal-production`
 - [x] `session_date` was only set from a `YYYY/MM/DD` tag (benchmark format), so "3 days ago" recall and the recency boost never applied to ordinary memories. Done in `feat/schema-v3-session-date` (its own migration PR, per the rule): memories are dated by the day they were stored unless a date tag says otherwise; schema v3 backfills existing memories; the temporal boost uses the same date
 - Consequence to watch: every production recall now gets the recency gradient (up to +10% for same-day memories, half-life `recency_half_life_days`=180). It was designed that way but had never been active outside benchmarks
@@ -118,7 +123,7 @@ Fresh `uv tool install myelin-mcp` / `pip install myelin-mcp` is broken: `mcp>=1
 - [ ] After the first Dependabot PRs arrive: confirm the grouping is not too noisy and that `uv` lockfile PRs pass "Check lockfile is current"
 - [ ] Fix the unclosed-SQLite `ResourceWarning`s in the test run
 - [ ] Speed up the unit suite (~7–9 min for 650 tests): most tests load the embedding model again; share one per session
-- [ ] Flaky `tests/ui/test_graph.py::test_graph_html_served` (connection refused under load: it waits a fixed time for the server thread instead of for the port)
+- [x] Flaky `tests/ui/test_graph.py::test_graph_html_served`: now waits for the port instead of a fixed 0.5 s (fixed in `fix/graph-entity-colours`)
 - [ ] Stop tests reaching the Hugging Face Hub on model load (intermittent `client has been closed` errors under xdist); share one embedder per session or run offline
 - [x] Add `CLAUDE.md` (project rules: commands, test scope, git/PR workflow, changelog, migrations, dependencies)
 - [ ] PR-title check in CI (conventional-commit lint) so a mistyped or hidden-type title is caught before merge
