@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/et-do/myelin/compare/v0.4.1...v0.5.0) (2026-12-01)
+
+
+### Features
+
+* run on mcp 2.x ([#81](https://github.com/et-do/myelin/issues/81)) ([600caf9](https://github.com/et-do/myelin/commit/600caf91ae453b74c5d1267727110283a6284ce7))
+
 ## [0.4.1](https://github.com/et-do/myelin/compare/v0.4.0...v0.4.1) (2026-11-30)
 
 
