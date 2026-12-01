@@ -108,7 +108,8 @@ class TestExtractEntitiesTyped:
         """replay() should store entities with non-generic types."""
         import pytest
 
-        pytest.importorskip("spacy")  # requires spaCy to verify typed storage
+        if not _SPACY_AVAILABLE:  # spaCy *and* its English model
+            pytest.skip("needs the ner extra and en_core_web_sm")
 
         from pathlib import Path
 
@@ -173,3 +174,11 @@ class TestReplay:
         net = self._make_network()
         result = replay([], net)
         assert isinstance(result, ConsolidationResult)
+
+
+def test_note_markers_are_not_entities() -> None:
+    """TODO/README/NOTE mark up notes; as entities they become junk hub nodes."""
+    text = "TODO: update the README. NOTE: the MCP server returns JSON. FIXME later."
+    names = {name for name, _ in extract_entities_typed([text])[0]}
+    assert names.isdisjoint({"todo", "readme", "note", "fixme"})
+    assert {"mcp", "json"} <= names

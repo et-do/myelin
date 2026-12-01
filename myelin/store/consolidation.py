@@ -93,6 +93,17 @@ _UPPER_PATTERN = re.compile(r"\b([A-Z]{2,}(?:_[A-Z]{2,})*)\b")
 # Simple quoted terms — "JWT", "OAuth 2.0"
 _QUOTED_PATTERN = re.compile(r'"([^"]{2,40})"')
 
+# Capitalised words that mark up notes rather than name anything.  Left in,
+# they become the best-connected "technology" nodes in the graph.
+_MARKER_WORDS = frozenset(
+    "todo fixme note notes readme changelog license warning important caution "
+    "tip tbd wip fyi nb ok na xxx hack done pending yes no".split()
+)
+
+
+def _is_entity_name(name: str) -> bool:
+    return bool(name) and name not in _STOPWORDS and name not in _MARKER_WORDS
+
 
 def _regex_typed_entities(text: str) -> list[tuple[str, str]]:
     """Extract entities using regex patterns with inferred types."""
@@ -106,17 +117,17 @@ def _regex_typed_entities(text: str) -> list[tuple[str, str]]:
 
     for m in _CAMEL_PATTERN.finditer(text):
         candidate = m.group(1)
-        if candidate.lower() not in _STOPWORDS and len(candidate) >= 3:
+        if _is_entity_name(candidate.lower()) and len(candidate) >= 3:
             results.setdefault(candidate.lower(), "technology")
 
     for m in _UPPER_PATTERN.finditer(text):
         candidate = m.group(1)
-        if candidate.lower() not in _STOPWORDS and len(candidate) >= 2:
+        if _is_entity_name(candidate.lower()) and len(candidate) >= 2:
             results.setdefault(candidate.lower(), "technology")
 
     for m in _QUOTED_PATTERN.finditer(text):
         candidate = m.group(1).strip()
-        if len(candidate) >= 2:
+        if len(candidate) >= 2 and _is_entity_name(candidate.lower()):
             results.setdefault(candidate.lower(), "concept")
 
     return list(results.items())
@@ -145,7 +156,7 @@ def extract_entities_typed(
                 etype = _SPACY_TYPE_MAP.get(ent.label_)
                 if etype is not None:
                     name = ent.text.lower().strip()
-                    if name and name not in _STOPWORDS:
+                    if _is_entity_name(name):
                         typed[name] = etype
 
             # 2. Regex supplement — catches CamelCase/UPPER tech identifiers
