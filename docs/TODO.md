@@ -9,20 +9,22 @@
 From the November 2026 repo review. Each branch is squash-merged to `main` via PR.
 Every bug fix lands with a regression test that fails before the fix.
 
-### Where things stand (1 Dec 2026)
-Released: 0.4.1. Open work is a **stack of branches**, each PR targeting the branch below it:
+### Where things stand (2 Dec 2026)
+Released: 0.4.1. On `main` but not yet released: mcp 2.x (#81) — next release is 0.5.0.
 
-| Order | Branch | PR base | State |
+Open stack, each PR targeting the branch below it:
+
+| Order | Branch | PR base | Contains |
 |---|---|---|---|
-| 1 | `deps/mcp-2` | `main` | pushed |
-| 2 | `deps/refresh-lock` | `deps/mcp-2` | committed, ready to push |
-| 3 | `deps/sentence-transformers-6` | `deps/refresh-lock` | committed, ready to push |
-| 4 | `feat/schema-v3-session-date` | `deps/sentence-transformers-6` | committed, ready to push |
-| 5 | `fix/temporal-production` | `feat/schema-v3-session-date` | committed; benchmark gate result pending |
+| 1 | `deps/refresh-lock` | `main` | lockfile refresh, sentence-transformers 6, ChromaDB advisory allow-list, schema v3 (date every memory) |
+| 2 | `fix/temporal-production` | `deps/refresh-lock` | "yesterday" / "last week" / "last month"; benchmark gate identical to baseline |
+| 3 | `feat/cli-version` | `fix/temporal-production` | `myelin --version` |
 
-Merging a stack with squash merges: merge the bottom PR, then retarget the next PR to `main` and rebase its branch (`git rebase --onto main <old-base-branch> <branch>`, then `git push --force-with-lease`) before merging it. Repeat upwards. Never merge a PR into a branch that has already been squash-merged.
+Merging a stack with squash merges: either merge upper PRs down into the branch below first and then merge the bottom one into `main`, or merge the bottom PR and replay the next branch onto `main` (`git rebase --onto main <old-base> <branch>`, `git push --force-with-lease`) before merging it.
 
-After the stack: the order below.
+GitHub issue "Fresh installs broken by mcp 2.x" (closed): everything done except the optional `--resolution lowest-direct` CI job. mcp 2.x support is merged but reaches users only with the 0.5.0 release.
+
+After the stack: `test/production-eval`, then the order below.
 
 Working rules agreed along the way:
 - Local testing: lint + mypy + the test files a change touches while working; the full suite at most once per branch. CI runs the full suite on every PR.
@@ -141,7 +143,7 @@ Fresh `uv tool install myelin-mcp` / `pip install myelin-mcp` is broken: `mcp>=1
 - [x] `sqlite-utils` 4: not upgraded — dependency removed in `fix/sqlite-persistence`
 - [x] All runtime dependencies are on their newest major (1 Dec 2026). `chromadb` 1.5.9, `pydantic` 2.14.4 and `pydantic-settings` 2.16.3 are current within their caps. One PR per major: read its changelog/migration guide, raise the cap, run the suite; `sentence-transformers` 6 also needs the benchmark regression gate (embeddings must not shift)
 - [x] `deps/sentence-transformers-6`: range widened to `>=5.0,<7`, lockfile on 6.3.0. Embeddings and reranker scores bit-identical to 5.7.0 on fixed inputs; full suite 666 passed; smoke gate identical to baseline. No code changes, no re-embedding needed
-- [ ] `myelin --version`
+- [x] `myelin --version` (`feat/cli-version`)
 
 After this, resume the roadmap below.
 
