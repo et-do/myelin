@@ -36,6 +36,8 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from ..production import run as production
+
 # ---------------------------------------------------------------------------
 # Subset selection
 # ---------------------------------------------------------------------------
@@ -386,6 +388,11 @@ def main() -> None:
 
     t0 = time.time()
 
+    # Fast (~3 min) and exercises the real store/recall path, so it runs first.
+    print("\nRunning production scenario...", flush=True)
+    prod_results = production.run()
+    prod_scores = production.score(prod_results)
+
     print("\nRunning LongMemEval subset...", flush=True)
     lme_results = _run_lme(lme_subset)
     lme_scores = _score_lme(lme_results)
@@ -409,16 +416,23 @@ def main() -> None:
         (baseline_dir / "locomo_scores.json").write_text(
             json.dumps(locomo_scores, indent=2)
         )
+        (baseline_dir / "production_results.json").write_text(
+            json.dumps(prod_results, indent=2)
+        )
+        (baseline_dir / "production_scores.json").write_text(
+            json.dumps(prod_scores, indent=2)
+        )
         print(f"\nBaseline saved to {baseline_dir}/", flush=True)
-        _print_scores(lme_scores, locomo_scores)
+        _print_scores(lme_scores, locomo_scores, prod_scores)
         return
 
     # Compare against baseline
     if not baseline_dir.exists():
         print("\nNo baseline found. Run with --create-baseline first.", file=sys.stderr)
-        _print_scores(lme_scores, locomo_scores)
+        _print_scores(lme_scores, locomo_scores, prod_scores)
         sys.exit(1)
 
+    b_prod_scores = json.loads((baseline_dir / "production_scores.json").read_text())
     b_lme_scores = json.loads((baseline_dir / "lme_scores.json").read_text())
     b_locomo_scores = json.loads((baseline_dir / "locomo_scores.json").read_text())
     b_lme_results_path = baseline_dir / "lme_results.json"
@@ -442,22 +456,33 @@ def main() -> None:
     loc_ok, loc_msgs = _diff_scores(
         "LoCoMo", b_locomo_scores, locomo_scores, "by_category"
     )
+    prod_ok, prod_msgs = _diff_scores(
+        "Production", b_prod_scores, prod_scores, "by_category"
+    )
     flip_msgs = _track_lme_flips(b_lme_results, lme_results)
     loc_flip_msgs = _track_locomo_flips(b_locomo_results, locomo_results)
 
-    for msg in lme_msgs + flip_msgs + loc_msgs + loc_flip_msgs:
+    for msg in prod_msgs + lme_msgs + flip_msgs + loc_msgs + loc_flip_msgs:
         print(msg, flush=True)
+    for r in prod_results:
+        if not r["R@5"]:
+            print(f"  Production miss: {r['id']} -> {r['returned']}", flush=True)
 
     print(f"\n{'─' * 60}", flush=True)
-    if lme_ok and loc_ok:
+    if lme_ok and loc_ok and prod_ok:
         print("  PASSED — no regressions detected", flush=True)
     else:
         print("  FAILED — regressions detected (>2pp drop in a category)", flush=True)
         sys.exit(1)
 
 
-def _print_scores(lme: dict[str, Any], locomo: dict[str, Any]) -> None:
+def _print_scores(
+    lme: dict[str, Any], locomo: dict[str, Any], prod: dict[str, Any]
+) -> None:
     """Print current scores summary."""
+    print(f"\n  Production (n={prod['n']}): {prod['overall']}")
+    for c, m in sorted(prod.get("by_category", {}).items()):
+        print(f"    {c}: {m}", flush=True)
     print(f"\n  LME (n={lme['n']}): {lme['overall']}", flush=True)
     for t, m in sorted(lme.get("by_type", {}).items()):
         print(f"    {t}: {m}", flush=True)

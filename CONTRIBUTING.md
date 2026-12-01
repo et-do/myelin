@@ -277,6 +277,16 @@ uv run python -m benchmarks.locomo.run
 uv run python -m benchmarks.locomo.score benchmarks/locomo/output/myelin_locomo.json
 ```
 
+### Production scenario
+
+`benchmarks/production/` is a small, self-contained scenario shaped like real use: short decisions and conventions stored through the same functions the MCP tools call, a few broad scopes shared by many memories, two projects, two agents plus shared knowledge, no date tags. It needs no downloaded data and takes about three minutes.
+
+```bash
+uv run python -m benchmarks.production.run
+```
+
+Each query states which memories must come back and which must not, grouped by behaviour: paraphrased questions, several results from one scope, project filters, an agent's own notes, isolation between agents, time-based questions, facts deep in a long document, corrected and forgotten facts, and pins. It runs first in the regression gate. LongMemEval and LoCoMo measure retrieval quality on long conversations; this one checks that the product behaves correctly for ordinary memories — add a query here whenever a behaviour bug is fixed.
+
 ### Regression Gate
 
 Two modes — both fail if any metric drops >2pp below the committed baseline files in

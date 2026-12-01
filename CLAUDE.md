@@ -13,13 +13,16 @@ uv run ruff check . && uv run ruff format --diff .    # whole repo, as CI does
 uv run mypy myelin
 uv run pytest <files> -n auto --benchmark-skip        # the files a change touches
 uv run pytest -n auto --benchmark-skip                # full suite, ~7 min
-uv run python -m benchmarks.regression.run            # recall gate, ~45 min
+uv run python -m benchmarks.production.run            # real-usage scenario, ~3 min
+uv run python -m benchmarks.regression.run            # full recall gate, ~45 min
 ```
 
 - While working: lint + mypy + the test files the change touches. Full suite
   at most once per branch; CI runs it on every PR.
 - Run the benchmark gate for anything that can change recall results: the
-  recall pipeline, what gets stored, embedding/reranker dependencies.
+  recall pipeline, what gets stored, embedding/reranker dependencies. The
+  production scenario alone is a quick first check; when a behaviour bug is
+  fixed, add a query for it to `benchmarks/production/scenario.py`.
 - `tests/ui/test_graph.py::test_graph_html_served` is flaky under load
   (connection refused). Re-run it alone before treating it as a failure.
 - Every bug fix lands with a regression test that fails before the fix.
