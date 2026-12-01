@@ -12,7 +12,7 @@ Usage:
 from __future__ import annotations
 
 import tempfile
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +36,7 @@ def _store(item: dict[str, Any], content: str, **extra: Any) -> dict[str, Any]:
 
 def _stored_on(item: dict[str, Any]) -> datetime | None:
     """The day a scenario memory should appear to have been stored."""
-    now = datetime.now(UTC)
+    now = datetime.now().astimezone()  # memories are dated by local day
     if "days_ago" in item:
         return now - timedelta(days=item["days_ago"])
     if item.get("when") == "last_week":  # Thursday of the previous week

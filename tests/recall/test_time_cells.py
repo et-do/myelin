@@ -1,11 +1,14 @@
 """Tests for hippocampal time cells — temporal expression parsing."""
 
-from datetime import datetime
+from collections.abc import Callable
+from datetime import UTC, datetime
 
 import pytest
 
 from myelin.recall.time_cells import (
     has_relative_temporal_expression,
+    memory_day,
+    naive_local,
     parse_session_date,
     parse_temporal_reference,
     recency_boost,
@@ -189,3 +192,41 @@ class TestRecencyBoost:
         start, end = result
         assert start == datetime(2022, 5, 1)
         assert end == datetime(2022, 5, 31)
+
+
+class TestLocalDays:
+    """A memory's day is the local day it was stored, not the UTC day."""
+
+    # 17:00 on 5 March in San Francisco, 10:00 on 6 March in Tokyo
+    STORED = datetime(2026, 3, 6, 1, 0, tzinfo=UTC)
+
+    def test_untagged_memory_west_of_utc(
+        self, set_timezone: Callable[[str], None]
+    ) -> None:
+        set_timezone("PST8")
+        assert memory_day([], self.STORED) == datetime(2026, 3, 5)
+
+    def test_untagged_memory_east_of_utc(
+        self, set_timezone: Callable[[str], None]
+    ) -> None:
+        set_timezone("JST-9")
+        assert memory_day([], self.STORED) == datetime(2026, 3, 6)
+
+    def test_date_tag_wins_whatever_the_timezone(
+        self, set_timezone: Callable[[str], None]
+    ) -> None:
+        set_timezone("PST8")
+        day = memory_day(["2023/05/20 (Sat) 02:21"], self.STORED)
+        assert day == datetime(2023, 5, 20)
+
+    def test_now_is_resolved_in_local_time(
+        self, set_timezone: Callable[[str], None]
+    ) -> None:
+        set_timezone("PST8")
+        assert naive_local(self.STORED) == datetime(2026, 3, 5, 17, 0)
+
+    def test_naive_reference_dates_are_left_alone(
+        self, set_timezone: Callable[[str], None]
+    ) -> None:
+        set_timezone("PST8")
+        assert naive_local(datetime(2023, 5, 10)) == datetime(2023, 5, 10)

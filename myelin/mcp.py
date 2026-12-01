@@ -912,7 +912,7 @@ def recall(
         memory_type: Filter by memory system
             (episodic/semantic/procedural/prospective).
         reference_date: ISO-8601 date for temporal context
-            (e.g. "2026-04-12"). Defaults to now.
+            (e.g. "2026-04-12"), in the server's local time. Defaults to now.
         agent_id: Namespace of the calling agent — returns that agent's
             memories plus shared ones.  Without one, only shared memories
             are returned.  Defaults to the server's MYELIN_AGENT_ID setting.

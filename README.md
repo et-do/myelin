@@ -700,6 +700,7 @@ The data directory carries a schema version. When a release changes how memories
 |---|---|---|
 | 2 | 0.4.0 | Marks memories stored without an `agent_id` as shared (`agent_id=""`). Metadata only — nothing is re-embedded. |
 | 3 | 0.5.0 | Dates memories that have no `YYYY/MM/DD` tag by the day they were stored (`session_date`), so time-based recall ("3 days ago") and the recency boost apply to them. Metadata only. |
+| 4 | 0.6.0 | Re-dates those memories by the local day they were stored instead of the UTC day, so "yesterday" means your yesterday. Uses the timezone of the machine that runs the upgrade. Metadata only. |
 
 Downgrading is not supported once a directory has been migrated: an older release still opens it, but what it stores afterwards can be missing fields newer releases rely on. Restore your backup instead.
 

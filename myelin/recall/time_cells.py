@@ -186,6 +186,33 @@ def parse_temporal_reference(
     return None
 
 
+def naive_local(dt: datetime) -> datetime:
+    """Wall-clock time on this machine, without tzinfo.
+
+    People ask "what did we decide yesterday" in their own timezone, so days
+    are local days.  An aware datetime is converted to the machine's local
+    time; a naive one (a date tag, a caller-supplied reference date) is taken
+    to be local already.
+    """
+    if dt.tzinfo is None:
+        return dt
+    return dt.astimezone().replace(tzinfo=None)
+
+
+def memory_day(tags: list[str], created_at: datetime) -> datetime:
+    """Day a memory belongs to: an explicit date tag, else the day it was stored.
+
+    Benchmarks and imports tag memories with the date of the original
+    conversation (``YYYY/MM/DD``); ordinary memories carry no such tag and
+    are dated by the local day of ``created_at``.
+    """
+    for tag in tags:
+        tagged = parse_session_date(tag)
+        if tagged is not None:
+            return tagged
+    return naive_local(created_at).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
 def parse_session_date(date_str: str) -> datetime | None:
     """Parse a session date string like ``'2023/05/20 (Sat) 02:21'``.
 
