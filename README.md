@@ -8,7 +8,7 @@
   <p>
     <a href="#quick-start">Quick Start</a> ·
     <a href="#how-it-works">How It Works</a> ·
-    <a href="#bencmark-results">Benchmarks</a> ·
+    <a href="#benchmark-results">Benchmarks</a> ·
     <a href="#cli--mcp-tools">CLI & Tools</a> ·
     <a href="CONTRIBUTING.md">Contributing</a>
   </p>
@@ -50,8 +50,7 @@
 - [CLI & MCP Tools](#cli--mcp-tools)
 - [Configuration](#configuration)
 - [Upgrading](#upgrading)
-- [Development](#development)
-- [Contributing](CONTRIBUTING.md)
+- [Contributing](#contributing)
 
 ---
 
@@ -131,7 +130,7 @@ Add Myelin as an MCP server.
 2. Open **Output** panel (`Ctrl+Shift+U`) → **MCP: myelin** — you should see the server start and discover tools:
 
 <p align="center">
-  <img src="img/vscode-mcp-output.png" alt="MCP output showing Myelin server starting and discovering 9 tools" width="700"/>
+  <img src="img/vscode-mcp-output.png" alt="MCP output showing the Myelin server starting and discovering its tools" width="700"/>
 </p>
 
 3. Click **Configure Tools** (filter icon in Chat input bar) to verify Myelin's tools are listed:
@@ -698,26 +697,17 @@ When a model change does ship, the release notes will include migration instruct
 
 ---
 
-## Development
+## Contributing
 
-```bash
-git clone https://github.com/et-do/myelin.git
-cd myelin
-uv sync --extra dev
-uv run pre-commit install
-uv run pytest -v --cov=myelin
-```
+Bug reports and feature requests are welcome in [GitHub Issues](https://github.com/et-do/myelin/issues).
 
-A Dev Container config is included — open in VS Code and "Reopen in Container" for a zero-setup environment.
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the full workflow: branching, conventional commits, automated releases, benchmarking, and project structure.
+To work on Myelin itself, start with [CONTRIBUTING.md](CONTRIBUTING.md). It covers the development environment (a Dev Container is included), branching and commit conventions, tests and quality checks, benchmarks, and how releases are made.
 
 ---
 
 ## Further Reading
 
 - [Architecture & internals](docs/architecture.md) — pipeline walkthroughs, neuroscience mapping, data inspection, advanced configuration
-- [Contributing](CONTRIBUTING.md) — branching, conventional commits, releases
 - [Changelog](CHANGELOG.md) — release history
 
 ## License
