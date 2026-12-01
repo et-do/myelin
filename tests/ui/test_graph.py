@@ -50,6 +50,7 @@ class TestGetGraph:
         for node in g["nodes"]:
             assert "id" in node
             assert "entity_type" in node
+
             assert "degree" in node
 
     def test_edges_have_required_fields(self, net: SemanticNetwork) -> None:
@@ -191,12 +192,19 @@ class TestCmdGraph:
 
         t = threading.Thread(target=cli_mod.cmd_graph, args=(args,), daemon=True)
         t.start()
-        time.sleep(0.5)  # let server start
+        # Wait for the port, not a fixed time: under a loaded test run the
+        # server thread can take several seconds to import and bind.
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            with socket.socket() as probe:
+                if probe.connect_ex(("127.0.0.1", port)) == 0:
+                    break
+            time.sleep(0.1)
 
         nc_mod.SemanticNetwork = _orig_cls  # type: ignore[assignment]
 
         try:
-            resp = urllib.request.urlopen(f"http://127.0.0.1:{port}", timeout=3)
+            resp = urllib.request.urlopen(f"http://127.0.0.1:{port}", timeout=10)
             body = resp.read().decode("utf-8")
             assert "myelin" in body
             assert "APP_DATA" in body
@@ -220,3 +228,25 @@ class TestCmdGraph:
         assert "d3" in html.lower()
         assert "forceSimulation" in html
         assert "APP_DATA" in html
+
+
+def test_graph_page_has_a_colour_for_every_stored_entity_type() -> None:
+    """Types without a colour all render as "concept", hiding the typing."""
+    import re
+    from pathlib import Path
+
+    import myelin.ui
+    from myelin.store import consolidation
+
+    stored = set(consolidation._SPACY_TYPE_MAP.values())
+    stored |= {
+        etype
+        for _, etype in consolidation._regex_typed_entities(
+            'Kai Tanaka uses ChromaDB with JWT and "pattern separation"'
+        )
+    }
+    html = (Path(myelin.ui.__file__).parent / "graph.html").read_text()
+    block = re.search(r"const ET_COLOURS = \{(.*?)\};", html, re.S)
+    assert block is not None
+    coloured = set(re.findall(r"(\w+):\"#", block.group(1)))
+    assert stored <= coloured, f"no colour for: {sorted(stored - coloured)}"
