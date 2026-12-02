@@ -7,7 +7,9 @@ What is in progress, what comes next, and the backlog. Finished work is not list
 - **Released:** 0.5.0 (on PyPI).
 - **On `main`, not yet released:** graph colours (#89), note markers (#97), consolidation rebuild (#98), local-day dating with schema v4 (#99), exact "yesterday" (#100), models load on first use (#101).
 - **Release:** 0.6.0 is being held to batch more changes; the release PR stays open and updates itself.
-- **Open branches:** `refactor/memory-engine` → `main`: step (a) of item 3. `MemoryEngine` (`myelin/engine.py`) owns the stores and all operations; `mcp.py` is the transport layer; every CLI command and the dashboard run through one engine. `myelin stats` and `myelin graph` lost their own ChromaDB/SQLite readers and the second copy of the stats arithmetic. Output is unchanged; the one behaviour difference is that `myelin decay` now also cleans up co-access links of pruned memories, as the server's sweep already did.
+- **Open branches, in merge order:**
+  1. `refactor/memory-engine` → `main`: step (a) of item 3. `MemoryEngine` (`myelin/engine.py`) owns the stores and all operations; `mcp.py` is the transport layer; every CLI command and the dashboard run through one engine. `myelin stats` and `myelin graph` lost their own ChromaDB/SQLite readers and the second copy of the stats arithmetic. Output is unchanged; the one behaviour difference is that `myelin decay` now also cleans up co-access links of pruned memories, as the server's sweep already did.
+  2. `docs/remove-phantom-worker` → `main` (stacked on 1): `docs/architecture.md` described a background worker, two settings and a `status` key that never existed. The section is gone, the two real settings (`decay_interval_hours`, `consolidation_interval`) say what they do, and the unused `BackgroundWorker` class and its tests are deleted.
 
 ## Next up, in order
 
@@ -39,8 +41,7 @@ One branch and one PR into `main` per item.
 
 ## Things to keep an eye on
 
-- **Documented but not implemented: the background worker.** `docs/architecture.md` ("Background Worker Parameters") describes `worker_decay_interval_hours`, `worker_queue_maxsize`, a `"consolidation": "scheduled"` response and a `"worker"` key in `myelin status`. None of these exist: `BackgroundWorker` in `myelin/background.py` is not used by any code path, consolidation runs inline every `consolidation_interval` stores, and periodic decay is off unless `decay_interval_hours` is set. `myelin/lock.py` (`DataDirLock`) is unused as well. Next small branch: delete both and correct the document; bring a worker back when the background-work item in the backlog is actually built.
-
+- **`myelin/lock.py` (`DataDirLock`) is not used by the package.** Its docstring offers it to callers who want sole ownership of a data directory during a bulk import. Decide whether that is a supported utility (then document it in the README) or dead code (then delete it and `tests/test_lock.py`).
 - **ChromaDB advisories.** Four open advisories with no patched release (GHSA-f4j7-r4q5-qw2c, GHSA-36p7-vc44-83pf, GHSA-2wm9-hf6c-p5cr, GHSA-xph7-9rjv-w5fr) are allow-listed in `ci.yml` because they are in ChromaDB's HTTP server and Myelin only uses the embedded client. Drop each entry when ChromaDB ships a fix; never add a server or `HttpClient` code path without revisiting.
 - **Timezones.** A memory's day is the local day on the machine that stored it. A data directory shared across timezones therefore mixes local days; fine for one person, approximate for a distributed team.
 - **Temporal boost is a nudge, not a filter.** A memory in the asked-for time window gets +0.6 on a 0–1 score, so a clearly better-matching memory from another day can still rank first.
@@ -71,7 +72,7 @@ Longer-term items, not yet scheduled.
 ## P1 — Active work
 
 ### Background worker (async hot path)
-Worker infrastructure exists; these operations still block store/recall:
+There is no worker today: an unused `BackgroundWorker` class was removed in December 2026 because nothing called it. Consolidation runs inside every Nth store and costs about 0.04 s per 1,000 memories on a default install, so it does not need one yet; with the `ner` extra it runs spaCy over every memory and will be the first thing worth moving. These operations still block store/recall:
 - [ ] Move gist embedding to background worker (fire after store returns)
 - [ ] Move Hebbian weight updates to background worker
 - [ ] Move periodic dedup sweep to background worker

@@ -247,7 +247,7 @@ myelin/               # Core library
   engine.py           # MemoryEngine: owns every store; all operations live here
   mcp.py              # MCP server: exposes the engine as tools
   cli.py              # CLI: runs engine operations from the terminal
-  background.py       # Background worker + decay timer threads
+  background.py       # Periodic decay timer
   config.py           # Configuration (pydantic-settings)
   models.py           # Pydantic data models
 tests/                # Unit tests (pytest)
