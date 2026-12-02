@@ -8,9 +8,7 @@ What is in progress, what comes next, and the backlog. Finished work is not list
 - **On `main`, not yet released:** graph colours (#89), note markers (#97), consolidation rebuild (#98), local-day dating with schema v4 (#99), exact "yesterday" (#100).
 - **On `main`, not yet released (no changelog entry):** models load on first use (#101).
 - **Release:** 0.6.0 is being held to batch more changes; the release PR stays open and updates itself.
-- **Open branches, in merge order** (each a `refactor:` PR, so no changelog entry):
-  1. `refactor/memory-engine` → `main`: step (a) of item 3. `MemoryEngine` (`myelin/engine.py`) owns the stores and all operations; `mcp.py` is the transport layer; the CLI runs through one engine. No behaviour change apart from `myelin decay` now also cleaning up co-access links of pruned memories, as the server's sweep already did.
-  2. `refactor/stats-graph-engine` → `main` (stacked on 1): `myelin stats` and `myelin graph` read through the engine too; their own ChromaDB/SQLite readers and the second copy of the stats arithmetic are gone. Output unchanged.
+- **Open branches:** `refactor/memory-engine` → `main` (a `refactor:` PR, so no changelog entry): step (a) of item 3. `MemoryEngine` (`myelin/engine.py`) owns the stores and all operations; `mcp.py` is the transport layer; every CLI command and the dashboard run through one engine. `myelin stats` and `myelin graph` lost their own ChromaDB/SQLite readers and the second copy of the stats arithmetic. Output is unchanged; the one behaviour difference is that `myelin decay` now also cleans up co-access links of pruned memories, as the server's sweep already did.
 
 ## Next up, in order
 
@@ -25,7 +23,7 @@ One branch and one PR into `main` per item.
    - Every consolidation replays all memories and adds to each edge's weight again, so weights grow with the number of consolidations (it runs every 50 stores), not with real co-occurrence. Entities of forgotten memories also stay. A rebuild-style consolidation fixes both.
    - Two-letter acronyms are noisy (`VS` from "VS Code"); multi-word product names are not recognised without the `ner` extra.
 3. **`refactor/memory-engine`.**
-   - (a) One engine class owning the vector store, Hebbian tracker, pins and entity graph, with MCP, CLI, UI and the production scenario as clients — done on the two open branches above.
+   - (a) One engine class owning the vector store, Hebbian tracker, pins and entity graph, with MCP, CLI, UI and the production scenario as clients — done on `refactor/memory-engine`.
    - Split the ~530-line recall into named stages that record each score contribution (gives a real `debug-recall` and the "recall audit trail").
    - Name the inline constants (`n * 3`, `min_weight=0.3`, `alpha * 0.5`, …) as settings.
    - Remaining order of work, each a behaviour-preserving PR with the gate unchanged: (b) recall stages with a score trace; (c) constants as settings. Then the reranker fix (item 1) on top.
