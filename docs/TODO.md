@@ -5,10 +5,9 @@ What is in progress, what comes next, and the backlog. Finished work is not list
 ## Where things stand (2 Dec 2026)
 
 - **Released:** 0.5.0 (on PyPI).
-- **On `main`, not yet released:** graph colours (#89), note markers (#97), consolidation rebuild (#98), local-day dating with schema v4 (#99), exact "yesterday" (#100).
-- **On `main`, not yet released (no changelog entry):** models load on first use (#101).
+- **On `main`, not yet released:** graph colours (#89), note markers (#97), consolidation rebuild (#98), local-day dating with schema v4 (#99), exact "yesterday" (#100), models load on first use (#101).
 - **Release:** 0.6.0 is being held to batch more changes; the release PR stays open and updates itself.
-- **Open branches:** `refactor/memory-engine` → `main` (a `refactor:` PR, so no changelog entry): step (a) of item 3. `MemoryEngine` (`myelin/engine.py`) owns the stores and all operations; `mcp.py` is the transport layer; every CLI command and the dashboard run through one engine. `myelin stats` and `myelin graph` lost their own ChromaDB/SQLite readers and the second copy of the stats arithmetic. Output is unchanged; the one behaviour difference is that `myelin decay` now also cleans up co-access links of pruned memories, as the server's sweep already did.
+- **Open branches:** `refactor/memory-engine` → `main`: step (a) of item 3. `MemoryEngine` (`myelin/engine.py`) owns the stores and all operations; `mcp.py` is the transport layer; every CLI command and the dashboard run through one engine. `myelin stats` and `myelin graph` lost their own ChromaDB/SQLite readers and the second copy of the stats arithmetic. Output is unchanged; the one behaviour difference is that `myelin decay` now also cleans up co-access links of pruned memories, as the server's sweep already did.
 
 ## Next up, in order
 
