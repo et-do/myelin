@@ -6,7 +6,6 @@ import argparse
 import json
 import logging
 import sys
-from datetime import UTC
 from typing import Any
 
 from . import __version__
@@ -67,151 +66,8 @@ def _row(label: str, value: int, total: int, label_width: int = 18) -> None:
     )
 
 
-def cmd_stats(args: argparse.Namespace, _engine: MemoryEngine) -> None:
-    import sqlite3
-    from collections import Counter
-    from datetime import datetime
-
-    import chromadb
-
-    # All reads go directly to the underlying stores: read-only, and safe
-    # to run next to a live server.
-    settings.ensure_dirs()
-    data_dir = settings.data_dir
-
-    # ── ChromaDB: memory metadata ─────────────────────────────────────
-    # embedding_function=None prevents ChromaDB loading its default ONNX model.
-    try:
-        chroma = chromadb.PersistentClient(path=str(data_dir / "chroma"))
-        col = chroma.get_collection("memories", embedding_function=None)
-        result = col.get(include=["metadatas"])
-        raw_ids = result["ids"] or []
-        raw_metas = result["metadatas"] or []
-        all_meta = [{"id": id_, **meta} for id_, meta in zip(raw_ids, raw_metas)]
-    except Exception:
-        all_meta = []
-
-    # ── SQLite: neocortex entity/relationship counts ──────────────────
-    neo_path = data_dir / "neocortex.db"
-    entity_count = relationship_count = 0
-    if neo_path.exists():
-        try:
-            with sqlite3.connect(str(neo_path)) as con:
-                row = con.execute(
-                    "SELECT (SELECT COUNT(*) FROM entities), "
-                    "(SELECT COUNT(*) FROM relationships)"
-                ).fetchone()
-                if row:
-                    entity_count, relationship_count = int(row[0]), int(row[1])
-        except sqlite3.OperationalError:
-            pass
-
-    # ── SQLite: Hebbian link stats ────────────────────────────────────
-    hebb_path = data_dir / "hebbian.db"
-    hebbian: dict[str, object] = {"link_count": 0, "avg_weight": 0.0, "max_weight": 0.0}
-    if hebb_path.exists():
-        with sqlite3.connect(str(hebb_path)) as con:
-            row = con.execute(
-                "SELECT COUNT(*), AVG(weight), MAX(weight) FROM co_access"
-            ).fetchone()
-            if row and row[0]:
-                hebbian = {
-                    "link_count": int(row[0]),
-                    "avg_weight": round(float(row[1] or 0), 4),
-                    "max_weight": round(float(row[2] or 0), 4),
-                }
-
-    # ── SQLite: thalamus pinned count ─────────────────────────────────
-    thal_path = data_dir / "thalamus.db"
-    pinned_count = 0
-    if thal_path.exists():
-        with sqlite3.connect(str(thal_path)) as con:
-            row = con.execute("SELECT COUNT(*) FROM pinned").fetchone()
-            if row:
-                pinned_count = int(row[0])
-
-    project = args.project or ""
-    agent_id = args.agent_id or ""
-    if project:
-        all_meta = [m for m in all_meta if m.get("project") == project]
-    if agent_id:
-        all_meta = [m for m in all_meta if m.get("agent_id") == agent_id]
-
-    total = len(all_meta)
-    now = datetime.now(tz=UTC)
-
-    by_type: Counter[str] = Counter()
-    by_project: Counter[str] = Counter()
-    by_scope: Counter[str] = Counter()
-    by_region: Counter[str] = Counter()
-    cold = hot = lukewarm = 0
-    age_lt7 = age_7_30 = age_30_90 = age_90_365 = age_over365 = 0
-    decay_candidates = 0
-
-    for m in all_meta:
-        by_type[str(m.get("memory_type") or "unknown")] += 1
-        by_project[str(m.get("project") or "(none)")] += 1
-        by_scope[str(m.get("scope") or "(none)")] += 1
-        by_region[str(m.get("ec_region") or "(none)")] += 1
-
-        acc = int(m.get("access_count") or 0)  # type: ignore[arg-type]
-        if acc == 0:
-            cold += 1
-        elif acc == 1:
-            lukewarm += 1
-        else:
-            hot += 1
-
-        try:
-            created = datetime.fromisoformat(str(m["created_at"]))
-            if created.tzinfo is None:
-                created = created.replace(tzinfo=UTC)
-            age_days = (now - created).days
-        except (KeyError, ValueError):
-            age_days = 0
-
-        if age_days < 7:
-            age_lt7 += 1
-        elif age_days < 30:
-            age_7_30 += 1
-        elif age_days < 90:
-            age_30_90 += 1
-        elif age_days < 365:
-            age_90_365 += 1
-        else:
-            age_over365 += 1
-
-        try:
-            last = datetime.fromisoformat(str(m["last_accessed"]))
-            if last.tzinfo is None:
-                last = last.replace(tzinfo=UTC)
-            idle_days = (now - last).days
-        except (KeyError, ValueError):
-            idle_days = 0
-        if idle_days >= settings.max_idle_days and acc < settings.min_access_count:
-            decay_candidates += 1
-
-    d: dict[str, Any] = {
-        "total": total,
-        "entity_count": entity_count,
-        "relationship_count": relationship_count,
-        "pinned_count": pinned_count,
-        "hebbian": hebbian,
-        "by_type": dict(by_type.most_common()),
-        "by_project": dict(by_project.most_common(10)),
-        "by_scope": dict(by_scope.most_common(10)),
-        "by_region": dict(by_region.most_common()),
-        "access": {"hot": hot, "lukewarm": lukewarm, "cold": cold},
-        "age": {
-            "<7d": age_lt7,
-            "7-30d": age_7_30,
-            "30-90d": age_30_90,
-            "90-365d": age_90_365,
-            ">1yr": age_over365,
-        },
-        "decay_candidates": decay_candidates,
-        "filter": {"project": project or None, "agent_id": agent_id or None},
-    }
+def cmd_stats(args: argparse.Namespace, engine: MemoryEngine) -> None:
+    d = engine.stats(project=args.project or "", agent_id=args.agent_id or "")
 
     if args.json:
         print(json.dumps(d, indent=2))
@@ -331,11 +187,11 @@ def cmd_consolidate(_args: argparse.Namespace, engine: MemoryEngine) -> None:
     print(json.dumps(engine.consolidate(), indent=2))
 
 
-def cmd_graph(args: argparse.Namespace, _engine: MemoryEngine) -> None:
+def cmd_graph(args: argparse.Namespace, engine: MemoryEngine) -> None:
     """Serve the interactive admin dashboard."""
     from .ui.serve import serve_graph
 
-    serve_graph(args)
+    serve_graph(args, engine)
 
 
 def cmd_debug_recall(args: argparse.Namespace, engine: MemoryEngine) -> None:
@@ -439,17 +295,7 @@ def cmd_debug_recall(args: argparse.Namespace, engine: MemoryEngine) -> None:
 
 
 def cmd_export(args: argparse.Namespace, engine: MemoryEngine) -> None:
-    hc = engine.hippocampus
-    memories = hc.get_all_content()
-    metadata = hc.get_all_metadata()
-
-    # Merge content + metadata by ID
-    meta_by_id = {m["id"]: m for m in metadata}
-    export_data = []
-    for mem in memories:
-        mid = mem["id"]
-        meta = meta_by_id.get(mid, {})
-        export_data.append({**meta, "content": mem["content"]})
+    export_data = engine.memories()
 
     output = args.output
     if output == "-":
@@ -465,10 +311,7 @@ def cmd_export_md(args: argparse.Namespace, engine: MemoryEngine) -> None:
     import os
     from pathlib import Path
 
-    hc = engine.hippocampus
-    memories = hc.get_all_content()
-    metadata = hc.get_all_metadata()
-    meta_by_id = {m["id"]: m for m in metadata}
+    memories = engine.memories()
 
     out_dir = args.output_dir
     out_path = Path(out_dir)
@@ -480,17 +323,10 @@ def cmd_export_md(args: argparse.Namespace, engine: MemoryEngine) -> None:
         from .integrations.sync import SyncRegistry
 
         registry = SyncRegistry(settings.data_dir / "sync.db")
-        merged_for_filter = [
-            {**meta_by_id.get(m["id"], {}), "id": m["id"], "content": m["content"]}
-            for m in memories
-        ]
         to_write = {
-            m["id"]
-            for m in registry.filter_for_export(
-                "export-md", out_path, merged_for_filter
-            )
+            m["id"] for m in registry.filter_for_export("export-md", out_path, memories)
         }
-        skip_ids = {m["id"] for m in merged_for_filter} - to_write
+        skip_ids = {m["id"] for m in memories} - to_write
 
     meta_fields = ("project", "scope", "language", "memory_type", "source", "tags")
     count = unchanged = 0
@@ -500,24 +336,22 @@ def cmd_export_md(args: argparse.Namespace, engine: MemoryEngine) -> None:
         if mid in skip_ids:
             unchanged += 1
             continue
-        meta = meta_by_id.get(mid, {})
-        content = mem["content"]
 
         # Build YAML frontmatter — only non-empty fields
         fm_lines = [f"id: {mid}"]
         for key in meta_fields:
-            val = meta.get(key)
+            val = mem.get(key)
             if val:
                 fm_lines.append(f"{key}: {val}")
-        if meta.get("created_at"):
-            fm_lines.append(f"created_at: {meta['created_at']}")
+        if mem.get("created_at"):
+            fm_lines.append(f"created_at: {mem['created_at']}")
 
         frontmatter = "---\n" + "\n".join(fm_lines) + "\n---\n\n"
         filename = os.path.join(out_dir, f"{mid}.md")
         with open(filename, "w", encoding="utf-8") as f:
-            f.write(frontmatter + content)
+            f.write(frontmatter + mem["content"])
         count += 1
-        written_mems.append({**meta, "id": mid, "content": content})
+        written_mems.append(mem)
 
     if args.incremental:
         registry.record_exports("export-md", out_path, written_mems)
@@ -638,14 +472,7 @@ def cmd_obsidian_export(args: argparse.Namespace, engine: MemoryEngine) -> None:
 
     from .integrations.obsidian import ObsidianExporter
 
-    hc = engine.hippocampus
-    memories = hc.get_all_content()
-    metadata = hc.get_all_metadata()
-    meta_by_id = {m["id"]: m for m in metadata}
-
-    merged = [
-        {**meta_by_id.get(m["id"], {}), "content": m["content"]} for m in memories
-    ]
+    merged = engine.memories()
 
     if args.project:
         merged = [m for m in merged if m.get("project") == args.project]

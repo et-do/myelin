@@ -538,6 +538,15 @@ class MemoryEngine:
             "filter": {"project": project or None, "agent_id": agent_id or None},
         }
 
+    def memories(self) -> list[dict[str, Any]]:
+        """Every stored memory: its metadata fields plus ``id`` and ``content``."""
+        hc = self.hippocampus
+        meta_by_id = {m["id"]: m for m in hc.get_all_metadata()}
+        return [
+            {**meta_by_id.get(m["id"], {}), "id": m["id"], "content": m["content"]}
+            for m in hc.get_all_content()
+        ]
+
     def consolidate(self) -> dict[str, Any]:
         """Replay episodic memories into the semantic network (CLS)."""
         hc = self.hippocampus

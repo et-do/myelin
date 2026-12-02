@@ -8,7 +8,9 @@ What is in progress, what comes next, and the backlog. Finished work is not list
 - **On `main`, not yet released:** graph colours (#89), note markers (#97), consolidation rebuild (#98), local-day dating with schema v4 (#99), exact "yesterday" (#100).
 - **On `main`, not yet released (no changelog entry):** models load on first use (#101).
 - **Release:** 0.6.0 is being held to batch more changes; the release PR stays open and updates itself.
-- **Open branches:** `refactor/memory-engine` → `main`: step (a) of item 3. `MemoryEngine` (`myelin/engine.py`) owns the stores and all operations; `mcp.py` is the transport layer; every CLI command except `stats` and `graph` runs through one engine. No behaviour change apart from `myelin decay` now also cleaning up co-access links of pruned memories, as the server's sweep already did.
+- **Open branches, in merge order** (each a `refactor:` PR, so no changelog entry):
+  1. `refactor/memory-engine` → `main`: step (a) of item 3. `MemoryEngine` (`myelin/engine.py`) owns the stores and all operations; `mcp.py` is the transport layer; the CLI runs through one engine. No behaviour change apart from `myelin decay` now also cleaning up co-access links of pruned memories, as the server's sweep already did.
+  2. `refactor/stats-graph-engine` → `main` (stacked on 1): `myelin stats` and `myelin graph` read through the engine too; their own ChromaDB/SQLite readers and the second copy of the stats arithmetic are gone. Output unchanged.
 
 ## Next up, in order
 
@@ -23,11 +25,10 @@ One branch and one PR into `main` per item.
    - Every consolidation replays all memories and adds to each edge's weight again, so weights grow with the number of consolidations (it runs every 50 stores), not with real co-occurrence. Entities of forgotten memories also stay. A rebuild-style consolidation fixes both.
    - Two-letter acronyms are noisy (`VS` from "VS Code"); multi-word product names are not recognised without the `ner` extra.
 3. **`refactor/memory-engine`.**
-   - (a) One engine class owning the vector store, Hebbian tracker, pins and entity graph, with MCP, CLI and the production scenario as clients — on `refactor/memory-engine`.
-   - (a2) `myelin stats` and `myelin graph` still read ChromaDB and SQLite directly, with their own copy of the stats arithmetic (~120 lines duplicating `MemoryEngine.stats`). Move both onto the engine. They were kept separate to avoid the model load, which no longer happens.
+   - (a) One engine class owning the vector store, Hebbian tracker, pins and entity graph, with MCP, CLI, UI and the production scenario as clients — done on the two open branches above.
    - Split the ~530-line recall into named stages that record each score contribution (gives a real `debug-recall` and the "recall audit trail").
    - Name the inline constants (`n * 3`, `min_weight=0.3`, `alpha * 0.5`, …) as settings.
-   - Order of work, each a behaviour-preserving PR with the gate unchanged: (a) the engine class; (a2) stats and graph; (b) recall stages with a score trace; (c) constants as settings. Then the reranker fix (item 1) on top.
+   - Remaining order of work, each a behaviour-preserving PR with the gate unchanged: (b) recall stages with a score trace; (c) constants as settings. Then the reranker fix (item 1) on top.
    - Recall holds one lock for the whole pipeline, so overlapping recalls queue.
 4. **`feat/memory-provenance`.**
    - Fill `source` from the MCP handshake's client name when the caller passes none.
@@ -120,6 +121,7 @@ Worker infrastructure exists; these operations still block store/recall:
 
 ### Data management
 - [ ] Export/import round-trip fidelity — `myelin import` re-stores content, so access counts, timestamps, pins and the entity graph are lost (project, scope, type, tags and `agent_id` survive)
+- [ ] `myelin export` writes each record's keys in whatever order ChromaDB returns them, which changes between runs; sort them so two exports of the same data are byte-identical
 - [ ] Point-in-time backup (ChromaDB snapshot + SQLite `.backup()`)
 - [ ] Memory versioning — keep history when a preference is overwritten
 

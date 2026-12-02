@@ -14,10 +14,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from myelin.config import settings
+from myelin.engine import MemoryEngine
 from myelin.models import MemoryMetadata
 from myelin.store.hippocampus import Hippocampus
 from myelin.store.neocortex import SemanticNetwork
-from myelin.ui.serve import build_memories_and_stats, load_chromadb_raw
+from myelin.ui.serve import build_memories_and_stats
 
 # ---------------------------------------------------------------------------
 # Config
@@ -459,8 +460,7 @@ g = net.get_graph()
 print("\nDone!")
 print(f"  Graph: {len(g['nodes'])} nodes, {len(g['edges'])} edges")
 
-ids, docs, metas = load_chromadb_raw(DATA_DIR)
-_, stats = build_memories_and_stats(ids, docs, metas)
+_, stats = build_memories_and_stats(MemoryEngine().memories())
 print(f"  Memories: {stats['total']} total")
 print(f"  By project: {stats['by_project']}")
 print(f"  By type:    {stats['by_type']}")

@@ -441,6 +441,25 @@ class TestDoStoreChunksAndReplace:
             assert "replaced" in result
 
 
+class TestMemories:
+    def test_empty_store_has_no_memories(self, engine: MemoryEngine) -> None:
+        assert engine.memories() == []
+
+    def test_each_memory_carries_content_and_metadata(
+        self, engine: MemoryEngine
+    ) -> None:
+        stored = engine.store(
+            "The billing service retries failed card charges three times",
+            project="billing",
+            agent_id="bot",
+        )
+        [memory] = engine.memories()
+        assert memory["id"] == stored["id"]
+        assert memory["content"].startswith("The billing service retries")
+        assert memory["project"] == "billing"
+        assert memory["agent_id"] == "bot"
+
+
 class TestLifecycle:
     def test_warm_up_runs_without_error(self, engine: MemoryEngine) -> None:
         engine.warm_up()
