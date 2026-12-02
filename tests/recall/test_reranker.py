@@ -43,7 +43,7 @@ class TestNeocortexRerank:
         call_args = mock_ce.predict.call_args[0][0]
         assert call_args == [["what color?", "red"], ["what color?", "blue"]]
 
-    @patch("myelin.recall.reranker.CrossEncoder")
+    @patch("sentence_transformers.CrossEncoder")
     def test_default_model_loaded(self, mock_cls: MagicMock) -> None:
         mock_cls.return_value = MagicMock()
         mock_cls.return_value.predict.return_value = [0.5]

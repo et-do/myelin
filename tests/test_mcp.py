@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from myelin.config import MyelinSettings
@@ -687,6 +689,27 @@ class TestStartupDoesNotWaitForModels:
             [sys.executable, "-c", code], capture_output=True, text=True, check=False
         )
         assert result.returncode == 0, result.stderr
+
+    def test_housekeeping_does_not_load_the_models(self, tmp_path: Path) -> None:
+        """status, pin, decay, consolidate and forget never embed anything."""
+        import subprocess
+        import sys
+
+        code = (
+            "import sys\n"
+            "from pathlib import Path\n"
+            "from myelin import mcp\n"
+            "from myelin.config import MyelinSettings\n"
+            f"mcp.configure(MyelinSettings(data_dir=Path({str(tmp_path)!r})))\n"
+            "mcp.do_status(); mcp.do_pin('missing'); mcp.do_decay_sweep()\n"
+            "mcp.do_consolidate(); mcp.do_forget('missing'); mcp.do_stats()\n"
+            "heavy = {'torch', 'sentence_transformers'} & set(sys.modules)\n"
+            "sys.exit(f'loaded: {sorted(heavy)}' if heavy else 0)\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, check=False
+        )
+        assert result.returncode == 0, result.stderr[-500:]
 
     def test_lifespan_yields_while_warm_up_is_still_running(self) -> None:
         import threading

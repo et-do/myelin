@@ -13,11 +13,10 @@ import logging
 import math
 import threading
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 import chromadb
-from sentence_transformers import SentenceTransformer
 
 from ..config import MyelinSettings, settings
 from ..log import suppress_noisy_loggers
@@ -43,6 +42,9 @@ from .migrations import migrate, stored_version
 from .neocortex import SemanticNetwork
 from .perirhinal import SummaryIndex, summarise
 from .prefrontal import classify_memory_type
+
+if TYPE_CHECKING:
+    from sentence_transformers import SentenceTransformer
 
 suppress_noisy_loggers()
 
@@ -76,6 +78,28 @@ def _session_key(result: RecallResult) -> str:
     use is a broad domain label ("auth") shared by many unrelated memories.
     """
     return result.memory.metadata.parent_id or result.memory.id
+
+
+class _LazyEmbedder:
+    """Loads the embedding model the first time something is embedded.
+
+    Importing sentence-transformers pulls in torch, and loading the weights
+    takes longer still.  Work that never embeds anything — status, decay,
+    forget, export, consolidation — should not pay for either.
+    """
+
+    def __init__(self, model_name: str) -> None:
+        self._model_name = model_name
+        self._model: SentenceTransformer | None = None
+        self._lock = threading.Lock()
+
+    def encode(self, sentences: Any, **kwargs: Any) -> Any:
+        with self._lock:
+            if self._model is None:
+                from sentence_transformers import SentenceTransformer
+
+                self._model = SentenceTransformer(self._model_name)
+        return self._model.encode(sentences, **kwargs)
 
 
 class Hippocampus:
@@ -114,7 +138,7 @@ class Hippocampus:
             },
         )
         migrate(self._collection)
-        self._embedder = embedder or SentenceTransformer(self._settings.embedding_model)
+        self._embedder: Any = embedder or _LazyEmbedder(self._settings.embedding_model)
         # Perirhinal cortex — gist summaries for two-stage recall
         if coll_name == "memories":
             summary_coll = "summaries"
