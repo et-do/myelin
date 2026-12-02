@@ -77,9 +77,8 @@ def cmd_stats(args: argparse.Namespace) -> None:
 
     import chromadb
 
-    # All reads go directly to the underlying stores — no model loading.
-    # Avoids the sentence-transformers cold-start that Hippocampus init triggers
-    # (store/__init__.py eagerly imports Hippocampus → SentenceTransformer).
+    # All reads go directly to the underlying stores: read-only, and safe
+    # to run next to a live server.
     settings.ensure_dirs()
     data_dir = settings.data_dir
 

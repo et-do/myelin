@@ -4,13 +4,9 @@ What is in progress, what comes next, and the backlog. Finished work is not list
 
 ## Where things stand (2 Dec 2026)
 
-- **Released:** 0.5.0.
-- **On `main`, not yet released:** graph colour fix (#89). The 0.5.1 release PR is open and is being held while more fixes land.
-- **In progress:** nothing.
-- **Open branches:**
-  - `fix/consolidation-idempotent` → `main`: consolidation rebuilds the entity graph instead of adding to it.
-  - `feat/schema-v4-local-dates` → `main`: memories dated by local day (schema v4).
-  - `fix/yesterday-exact` → stacked on `feat/schema-v4-local-dates`: "yesterday" means exactly the previous local day.
+- **Released:** 0.5.0 (on PyPI).
+- **On `main`, not yet released:** graph colours (#89), note markers (#97), consolidation rebuild (#98), local-day dating with schema v4 (#99), exact "yesterday" (#100). The 0.6.0 release PR is open and its changelog is complete — ready to merge.
+- **Open branches:** `perf/lazy-models` → `main`: models load on first use, so `status`, `decay`, `consolidate` and `export` no longer wait for them.
 
 ## Next up, in order
 
@@ -28,7 +24,7 @@ One branch and one PR into `main` per item.
    - One engine class owning the vector store, Hebbian tracker, pins and entity graph; MCP, CLI, UI and benchmarks become thin clients (today the engine is module globals in `mcp.py`, and the CLI builds a bare `Hippocampus()`).
    - Split the ~530-line recall into named stages that record each score contribution (gives a real `debug-recall` and the "recall audit trail").
    - Name the inline constants (`n * 3`, `min_weight=0.3`, `alpha * 0.5`, …) as settings.
-   - `myelin/store/__init__.py` imports the ML stack, so every CLI command pays for it; fix here.
+   - Order of work, each a behaviour-preserving PR with the gate unchanged: (a) the engine class; (b) recall stages with a score trace; (c) constants as settings. Then the reranker fix (item 1) on top.
    - Recall holds one lock for the whole pipeline, so overlapping recalls queue.
 4. **`feat/memory-provenance`.**
    - Fill `source` from the MCP handshake's client name when the caller passes none.

@@ -32,13 +32,14 @@ References:
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..log import suppress_noisy_loggers
 
 suppress_noisy_loggers()
 
-from sentence_transformers import CrossEncoder  # noqa: E402
+if TYPE_CHECKING:
+    from sentence_transformers import CrossEncoder
 
 # Default model — small, fast, and effective for passage re-ranking
 DEFAULT_CROSS_ENCODER = "cross-encoder/ms-marco-MiniLM-L-6-v2"
@@ -57,6 +58,10 @@ class Neocortex:
 
     def _get_model(self) -> CrossEncoder:
         if self._model is None:
+            # Imported here: sentence-transformers pulls in torch, which
+            # callers that never re-rank should not have to load.
+            from sentence_transformers import CrossEncoder
+
             self._model = CrossEncoder(self._model_name)
         return self._model
 
