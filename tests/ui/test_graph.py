@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from myelin.config import MyelinSettings
+from myelin.engine import MemoryEngine
 from myelin.store.neocortex import SemanticNetwork
 
 # ---------------------------------------------------------------------------
@@ -112,56 +113,6 @@ class TestGetGraph:
 
 
 class TestCmdGraph:
-    def _run_graph_server(
-        self, net: SemanticNetwork, tmp_settings: MyelinSettings
-    ) -> tuple[str, threading.Thread]:
-        """Start cmd_graph in a background thread, return (url, thread)."""
-        import myelin.cli as cli_mod
-
-        # Patch SemanticNetwork so cmd_graph uses our fixture net
-        cli_mod.__dict__.get("_get_net")
-
-        import socket
-
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            port = s.getsockname()[1]
-
-        args = argparse.Namespace(
-            port=port,
-            min_weight=0.0,
-            limit=300,
-            no_open=True,
-        )
-
-        # Monkeypatch SemanticNetwork inside cmd_graph's local scope
-        import myelin.store.neocortex as nc_mod
-
-        _orig_cls = nc_mod.SemanticNetwork
-
-        class _PatchedNet(SemanticNetwork):
-            def __init__(self, **kwargs: object) -> None:  # type: ignore[override]
-                pass  # skip real init
-
-            def get_graph(self, **kwargs: object) -> dict:  # type: ignore[override]
-                return net.get_graph()
-
-        nc_mod.SemanticNetwork = _PatchedNet  # type: ignore[assignment]
-        ready = threading.Event()
-
-        def _serve() -> None:
-            ready.set()
-            try:
-                cli_mod.cmd_graph(args)
-            except Exception:
-                pass
-
-        t = threading.Thread(target=_serve, daemon=True)
-        t.start()
-        ready.wait(timeout=2)
-        nc_mod.SemanticNetwork = _orig_cls  # type: ignore[assignment]
-        return f"http://127.0.0.1:{port}", t
-
     def test_graph_html_served(
         self, net: SemanticNetwork, tmp_settings: MyelinSettings
     ) -> None:
@@ -190,7 +141,11 @@ class TestCmdGraph:
 
         args = argparse.Namespace(port=port, min_weight=0.0, limit=300, no_open=True)
 
-        t = threading.Thread(target=cli_mod.cmd_graph, args=(args,), daemon=True)
+        t = threading.Thread(
+            target=cli_mod.cmd_graph,
+            args=(args, MemoryEngine(tmp_settings)),
+            daemon=True,
+        )
         t.start()
         # Wait for the port, not a fixed time: under a loaded test run the
         # server thread can take several seconds to import and bind.

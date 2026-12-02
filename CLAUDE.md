@@ -79,12 +79,20 @@ release-please builds the changelog from squash-commit **titles** only.
   gate when the embedding stack moves.
 - Do not declare `torch`, `transformers` or `huggingface-hub`;
   `sentence-transformers` owns their ranges.
-- `myelin/mcp.py` must import nothing heavy at module level (ML stack loads on
-  first use); a test enforces it. Note `myelin/store/__init__.py` imports the
-  ML stack, so lightweight modules must not import from `myelin.store`.
+- `myelin/mcp.py` and `myelin/engine.py` must import nothing heavy at module
+  level (ML stack loads on first use); a test enforces it. Note
+  `myelin/store/__init__.py` imports the ML stack, so lightweight modules must
+  not import from `myelin.store`.
 - ChromaDB is used embedded only. Four server-side advisories are allow-listed
   in `ci.yml` on that basis — do not add a ChromaDB server or `HttpClient`
   code path without revisiting them.
+
+## Layout
+
+- `myelin/engine.py` (`MemoryEngine`) owns the stores and holds every
+  operation. The MCP server, the CLI and the benchmarks call it; none of them
+  opens a store or re-implements an operation. New behaviour goes in the
+  engine and is tested there (`tests/test_engine.py`, `engine` fixture).
 
 ## Style
 

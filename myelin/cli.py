@@ -11,17 +11,14 @@ from typing import Any
 
 from . import __version__
 from .config import settings
+from .engine import MemoryEngine
 from .log import setup_logging, suppress_noisy_loggers
 
 suppress_noisy_loggers()
 
 
-def cmd_status(_args: argparse.Namespace) -> None:
-    from .mcp import configure, do_status
-
-    configure(settings)
-    result = do_status()
-    print(json.dumps(result, indent=2))
+def cmd_status(_args: argparse.Namespace, engine: MemoryEngine) -> None:
+    print(json.dumps(engine.status(), indent=2))
 
 
 # ANSI colour helpers — no external dependencies
@@ -70,7 +67,7 @@ def _row(label: str, value: int, total: int, label_width: int = 18) -> None:
     )
 
 
-def cmd_stats(args: argparse.Namespace) -> None:
+def cmd_stats(args: argparse.Namespace, _engine: MemoryEngine) -> None:
     import sqlite3
     from collections import Counter
     from datetime import datetime
@@ -316,50 +313,33 @@ def cmd_stats(args: argparse.Namespace) -> None:
     print()
 
 
-def cmd_decay(_args: argparse.Namespace) -> None:
-    from .recall import find_stale
-    from .store import Hippocampus, ThalamicBuffer
-
-    hc = Hippocampus()
-    metadata = hc.get_all_metadata()
-    thalamus = ThalamicBuffer(cfg=settings)
-    try:
-        pinned_ids = {p["memory_id"] for p in thalamus.get_pinned()}
-    finally:
-        thalamus.close()
-    stale_ids = find_stale(metadata, exclude_ids=pinned_ids)
-    if stale_ids:
-        count = hc.forget_batch(stale_ids)
-        print(f"Pruned {count} stale memories.")
+def cmd_decay(_args: argparse.Namespace, engine: MemoryEngine) -> None:
+    pruned = engine.decay_sweep()["pruned"]
+    if pruned:
+        print(f"Pruned {pruned} stale memories.")
     else:
         print("No stale memories found.")
 
 
-def cmd_serve(_args: argparse.Namespace) -> None:
+def cmd_serve(_args: argparse.Namespace, _engine: MemoryEngine) -> None:
     from .mcp import main as serve_main
 
     serve_main()
 
 
-def cmd_consolidate(_args: argparse.Namespace) -> None:
-    from .mcp import do_consolidate
-
-    result = do_consolidate()
-    print(json.dumps(result, indent=2))
+def cmd_consolidate(_args: argparse.Namespace, engine: MemoryEngine) -> None:
+    print(json.dumps(engine.consolidate(), indent=2))
 
 
-def cmd_graph(args: argparse.Namespace) -> None:
+def cmd_graph(args: argparse.Namespace, _engine: MemoryEngine) -> None:
     """Serve the interactive admin dashboard."""
     from .ui.serve import serve_graph
 
     serve_graph(args)
 
 
-def cmd_debug_recall(args: argparse.Namespace) -> None:
-    from .mcp import configure, do_debug_recall
-
-    configure(settings)
-    data = do_debug_recall(
+def cmd_debug_recall(args: argparse.Namespace, engine: MemoryEngine) -> None:
+    data = engine.debug_recall(
         query=args.query,
         n_results=args.n,
         project=args.project or "",
@@ -458,10 +438,8 @@ def cmd_debug_recall(args: argparse.Namespace) -> None:
     print()
 
 
-def cmd_export(args: argparse.Namespace) -> None:
-    from .store import Hippocampus
-
-    hc = Hippocampus()
+def cmd_export(args: argparse.Namespace, engine: MemoryEngine) -> None:
+    hc = engine.hippocampus
     memories = hc.get_all_content()
     metadata = hc.get_all_metadata()
 
@@ -482,14 +460,12 @@ def cmd_export(args: argparse.Namespace) -> None:
         print(f"Exported {len(export_data)} memories to {output}")
 
 
-def cmd_export_md(args: argparse.Namespace) -> None:
+def cmd_export_md(args: argparse.Namespace, engine: MemoryEngine) -> None:
     """Export memories as individual Markdown files with YAML frontmatter."""
     import os
     from pathlib import Path
 
-    from .store import Hippocampus
-
-    hc = Hippocampus()
+    hc = engine.hippocampus
     memories = hc.get_all_content()
     metadata = hc.get_all_metadata()
     meta_by_id = {m["id"]: m for m in metadata}
@@ -551,15 +527,11 @@ def cmd_export_md(args: argparse.Namespace) -> None:
     print(f"Exported {count + unchanged} memories to {out_dir}/{suffix}")
 
 
-def cmd_import_md(args: argparse.Namespace) -> None:
+def cmd_import_md(args: argparse.Namespace, engine: MemoryEngine) -> None:
     """Import memories from a directory of Markdown files with YAML frontmatter."""
     import os
     import re
     from pathlib import Path
-
-    from .mcp import configure, do_store
-
-    configure(settings)
 
     fm_re = re.compile(r"^---\r?\n(.*?)\r?\n---\r?\n?", re.DOTALL)
     kv_re = re.compile(r"^(\w+)\s*:\s*(.+)$", re.MULTILINE)
@@ -609,7 +581,7 @@ def cmd_import_md(args: argparse.Namespace) -> None:
             skipped += 1
             continue
 
-        result = do_store(
+        result = engine.store(
             body,
             project=meta.get("project", ""),
             scope=meta.get("scope", ""),
@@ -631,11 +603,7 @@ def cmd_import_md(args: argparse.Namespace) -> None:
     print(f"Imported {stored} memories ({skipped} skipped) from {md_dir}/{suffix}")
 
 
-def cmd_import(args: argparse.Namespace) -> None:
-    from .mcp import configure, do_store
-
-    configure(settings)
-
+def cmd_import(args: argparse.Namespace, engine: MemoryEngine) -> None:
     with open(args.input) as f:
         data = json.load(f)
 
@@ -646,7 +614,7 @@ def cmd_import(args: argparse.Namespace) -> None:
         if not content:
             skipped += 1
             continue
-        result = do_store(
+        result = engine.store(
             content,
             project=mem.get("project", ""),
             scope=mem.get("scope", ""),
@@ -664,14 +632,13 @@ def cmd_import(args: argparse.Namespace) -> None:
     print(f"Imported {stored} memories ({skipped} skipped).")
 
 
-def cmd_obsidian_export(args: argparse.Namespace) -> None:
+def cmd_obsidian_export(args: argparse.Namespace, engine: MemoryEngine) -> None:
     """Export memories to an Obsidian vault."""
     from pathlib import Path
 
     from .integrations.obsidian import ObsidianExporter
-    from .store import Hippocampus
 
-    hc = Hippocampus()
+    hc = engine.hippocampus
     memories = hc.get_all_content()
     metadata = hc.get_all_metadata()
     meta_by_id = {m["id"]: m for m in metadata}
@@ -709,14 +676,11 @@ def cmd_obsidian_export(args: argparse.Namespace) -> None:
         print(f"Exported {count} memories to {vault}/")
 
 
-def cmd_obsidian_import(args: argparse.Namespace) -> None:
+def cmd_obsidian_import(args: argparse.Namespace, engine: MemoryEngine) -> None:
     """Import memories from an Obsidian vault."""
     from pathlib import Path
 
     from .integrations.obsidian import ObsidianImporter
-    from .mcp import configure, do_store
-
-    configure(settings)
 
     vault = Path(args.vault)
     importer = ObsidianImporter()
@@ -741,7 +705,7 @@ def cmd_obsidian_import(args: argparse.Namespace) -> None:
 
     stored = skipped = 0
     for content, meta in pairs:
-        result = do_store(
+        result = engine.store(
             content,
             project=meta.get("project", ""),
             scope=meta.get("scope", ""),
@@ -765,11 +729,8 @@ def cmd_obsidian_import(args: argparse.Namespace) -> None:
         print(f"Imported {stored} memories ({skipped} skipped) from {vault}/")
 
 
-def cmd_ingest(args: argparse.Namespace) -> None:
-    from .mcp import configure, do_ingest
-
-    configure(settings)
-    result = do_ingest(
+def cmd_ingest(args: argparse.Namespace, engine: MemoryEngine) -> None:
+    result = engine.ingest(
         args.path,
         project=args.project or "",
         scope=args.scope or "",
@@ -1002,17 +963,19 @@ def main() -> None:
         "ingest": cmd_ingest,
         "debug-recall": cmd_debug_recall,
     }
-    commands[args.command](args)
+    # One engine per run.  It opens nothing until a command uses it.
+    engine = MemoryEngine(settings)
+    try:
+        commands[args.command](args, engine)
+    finally:
+        engine.close()
 
 
-def cmd_github_import(args: argparse.Namespace) -> None:
+def cmd_github_import(args: argparse.Namespace, engine: MemoryEngine) -> None:
     """Import git commit / PR / issue history from a repository as memories."""
     from pathlib import Path
 
     from .integrations.github import GitHubImporter
-    from .mcp import configure, do_store
-
-    configure(settings)
 
     repo = Path(args.repo).resolve()
     include = [s.strip() for s in args.include.split(",")]
@@ -1070,7 +1033,7 @@ def cmd_github_import(args: argparse.Namespace) -> None:
     stored = skipped = 0
     imported_shas: list[str] = []
     for content, meta in pairs:
-        store_result = do_store(
+        store_result = engine.store(
             content,
             project=meta.get("project", ""),
             scope=meta.get("scope", ""),

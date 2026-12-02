@@ -11,15 +11,13 @@ import pytest
 
 from myelin.cli import main
 from myelin.config import MyelinSettings
-from myelin.mcp import configure, do_store
+from myelin.engine import MemoryEngine
 
 
 @pytest.fixture(autouse=True)
 def _isolate(tmp_settings: MyelinSettings, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Point CLI + server at a temp directory, ensure dirs exist."""
-    configure(tmp_settings)
+    """Point the CLI at a temp directory, ensure dirs exist."""
     monkeypatch.setattr("myelin.cli.settings", tmp_settings)
-    monkeypatch.setattr("myelin.store.hippocampus.settings", tmp_settings)
     tmp_settings.ensure_dirs()
 
 
@@ -166,24 +164,26 @@ class TestCmdStatsEmpty:
 
 class TestCmdStatsMemoryCounts:
     def test_total_reflects_stored_memories(
-        self, capsys: pytest.CaptureFixture[str]
+        self, engine: MemoryEngine, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        do_store("First memory for stats test", memory_type="semantic")
-        do_store("Second memory for stats test", memory_type="episodic")
-        do_store("Third memory for stats test", memory_type="semantic")
+        engine.store("First memory for stats test", memory_type="semantic")
+        engine.store("Second memory for stats test", memory_type="episodic")
+        engine.store("Third memory for stats test", memory_type="semantic")
 
         out, _ = _run_stats("--json", capsys=capsys)
         data = json.loads(out)
         assert data["total"] == 3
 
-    def test_by_type_groups_correctly(self, capsys: pytest.CaptureFixture[str]) -> None:
-        do_store(
+    def test_by_type_groups_correctly(
+        self, engine: MemoryEngine, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        engine.store(
             "Python uses indentation to define code blocks", memory_type="semantic"
         )
-        do_store(
+        engine.store(
             "The sun rises in the east and sets in the west", memory_type="semantic"
         )
-        do_store(
+        engine.store(
             "Yesterday I attended a team meeting about the project",
             memory_type="episodic",
         )
@@ -194,13 +194,15 @@ class TestCmdStatsMemoryCounts:
         assert data["by_type"].get("episodic") == 1
 
     def test_by_project_groups_correctly(
-        self, capsys: pytest.CaptureFixture[str]
+        self, engine: MemoryEngine, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        do_store(
+        engine.store(
             "Python uses indentation to delimit code blocks cleanly", project="alpha"
         )
-        do_store("The capital of France is Paris, a city on the Seine", project="alpha")
-        do_store(
+        engine.store(
+            "The capital of France is Paris, a city on the Seine", project="alpha"
+        )
+        engine.store(
             "Rust prevents memory bugs via ownership and borrowing rules",
             project="beta",
         )
@@ -218,20 +220,22 @@ class TestCmdStatsMemoryCounts:
 
 class TestCmdStatsFiltering:
     def test_filter_by_project_limits_total(
-        self, capsys: pytest.CaptureFixture[str]
+        self, engine: MemoryEngine, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        do_store("Alpha project memory for filtering test", project="alpha")
-        do_store("Beta project memory one for filtering", project="beta")
-        do_store("Beta project memory two for filtering", project="beta")
+        engine.store("Alpha project memory for filtering test", project="alpha")
+        engine.store("Beta project memory one for filtering", project="beta")
+        engine.store("Beta project memory two for filtering", project="beta")
 
         out, _ = _run_stats("--project", "alpha", "--json", capsys=capsys)
         data = json.loads(out)
         assert data["total"] == 1
         assert data["filter"]["project"] == "alpha"
 
-    def test_filter_by_agent_id(self, capsys: pytest.CaptureFixture[str]) -> None:
-        do_store("Agent A memory for filter test", agent_id="agent-a")
-        do_store("Agent B memory for filter test", agent_id="agent-b")
+    def test_filter_by_agent_id(
+        self, engine: MemoryEngine, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        engine.store("Agent A memory for filter test", agent_id="agent-a")
+        engine.store("Agent B memory for filter test", agent_id="agent-b")
 
         out, _ = _run_stats("--agent-id", "agent-a", "--json", capsys=capsys)
         data = json.loads(out)
@@ -327,23 +331,23 @@ class TestCmdStatsTerminalOutput:
         assert "MYELIN MEMORY STATS" in out
 
     def test_terminal_output_shows_memory_count(
-        self, capsys: pytest.CaptureFixture[str]
+        self, engine: MemoryEngine, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        do_store("A single memory for terminal output test")
+        engine.store("A single memory for terminal output test")
         out, _ = _run_stats(capsys=capsys)
         assert "Memories" in out
 
     def test_terminal_output_shows_access_health_section(
-        self, capsys: pytest.CaptureFixture[str]
+        self, engine: MemoryEngine, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        do_store("Memory to test access health terminal section")
+        engine.store("Memory to test access health terminal section")
         out, _ = _run_stats(capsys=capsys)
         assert "Access Health" in out
 
     def test_terminal_output_shows_memory_age_section(
-        self, capsys: pytest.CaptureFixture[str]
+        self, engine: MemoryEngine, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        do_store("Memory to test age distribution section")
+        engine.store("Memory to test age distribution section")
         out, _ = _run_stats(capsys=capsys)
         assert "Memory Age" in out
 

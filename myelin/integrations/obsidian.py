@@ -22,7 +22,7 @@ Import layout
 -------------
 The importer scans ``vault/Memories/**/*.md`` (any depth), parses YAML
 frontmatter, strips the ``## Related`` section, and returns
-``(content, metadata)`` pairs ready for ``do_store``.
+``(content, metadata)`` pairs ready for ``MemoryEngine.store``.
 """
 
 from __future__ import annotations

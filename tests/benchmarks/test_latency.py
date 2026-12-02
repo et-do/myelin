@@ -402,7 +402,7 @@ class TestRecallScaling:
 # ---------------------------------------------------------------------------
 # Full pipeline (agent path) overhead
 #
-# Agents call do_recall() in server.py, which wraps hc.recall() with:
+# Agents call MemoryEngine.recall(), which wraps hc.recall() with:
 #   - HebbianTracker.boost()    — SQLite read
 #   - HebbianTracker.reinforce() — SQLite write
 #   - ThalamicBuffer.touch()    — SQLite write

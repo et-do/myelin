@@ -7,38 +7,35 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Generator
 
 import pytest
 
 from myelin.background import DecayTimer
 from myelin.config import MyelinSettings
-from myelin.mcp import configure, do_status, do_store
+from myelin.engine import MemoryEngine
 
 # ---------------------------------------------------------------------------
-# Storage cap — integration tests via do_store()
+# Storage cap — integration tests via engine.store()
 # ---------------------------------------------------------------------------
 
 
 @pytest.fixture()
-def cap_settings(tmp_path: pytest.TempPathFactory) -> MyelinSettings:
-    """Settings with cap=3, consolidation off."""
-    return MyelinSettings(
-        data_dir=tmp_path / ".myelin",
-        max_memories=3,
-        consolidation_interval=0,
-    )
+def tmp_settings(tmp_settings: MyelinSettings) -> MyelinSettings:
+    """Default for this module: no cap, consolidation off."""
+    return tmp_settings.model_copy(update={"consolidation_interval": 0})
 
 
-@pytest.fixture(autouse=True)
-def _isolate(tmp_path: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Default: no cap, consolidation off."""
-    cfg = MyelinSettings(data_dir=tmp_path / ".myelin", consolidation_interval=0)
-    configure(cfg)
-    monkeypatch.setattr("myelin.cli.settings", cfg)
+@pytest.fixture()
+def capped(tmp_settings: MyelinSettings) -> Generator[MemoryEngine]:
+    """An engine that keeps at most three memories."""
+    engine = MemoryEngine(tmp_settings.model_copy(update={"max_memories": 3}))
+    yield engine
+    engine.close()
 
 
 class TestStorageCap:
-    def test_no_eviction_when_disabled(self) -> None:
+    def test_no_eviction_when_disabled(self, engine: MemoryEngine) -> None:
         """max_memories=0 means no cap — memories accumulate freely."""
         contents = [
             "JWT RS256 authentication approach for the API gateway service",
@@ -48,41 +45,35 @@ class TestStorageCap:
             "Terraform modules for provisioning AWS VPC and subnets",
         ]
         for c in contents:
-            do_store(c)
-        status = do_status()
+            engine.store(c)
+        status = engine.status()
         assert status["memory_count"] == 5
         assert status["max_memories"] == 0
 
-    def test_no_eviction_below_cap(self, cap_settings: MyelinSettings) -> None:
-        configure(cap_settings)
-        do_store("JWT RS256 authentication approach for the API service")
-        do_store("PostgreSQL schema design for the users table")
-        status = do_status()
+    def test_no_eviction_below_cap(self, capped: MemoryEngine) -> None:
+        capped.store("JWT RS256 authentication approach for the API service")
+        capped.store("PostgreSQL schema design for the users table")
+        status = capped.status()
         assert status["memory_count"] == 2
 
-    def test_evicts_lru_when_over_cap(self, cap_settings: MyelinSettings) -> None:
-        configure(cap_settings)
+    def test_evicts_lru_when_over_cap(self, capped: MemoryEngine) -> None:
         # Store 4 distinct memories — should trigger eviction (cap=3)
-        do_store("JWT RS256 auth tokens for the authentication service")
-        do_store("Redis cluster used for distributed session caching layer")
-        do_store("PostgreSQL database schema design for users and accounts")
-        result = do_store("Kubernetes deployment with HPA for the web frontend")
-        status = do_status()
+        capped.store("JWT RS256 auth tokens for the authentication service")
+        capped.store("Redis cluster used for distributed session caching layer")
+        capped.store("PostgreSQL database schema design for users and accounts")
+        result = capped.store("Kubernetes deployment with HPA for the web frontend")
+        status = capped.status()
         assert status["memory_count"] == 3
         assert result.get("evicted") == 1
 
-    def test_evicted_count_in_store_result(self, cap_settings: MyelinSettings) -> None:
-        configure(cap_settings)
-        do_store("JWT RS256 auth tokens for the authentication service")
-        do_store("Redis cluster used for distributed session caching layer")
-        do_store("PostgreSQL database schema design for users and accounts")
-        result = do_store("Kubernetes deployment with HPA for the web frontend")
+    def test_evicted_count_in_store_result(self, capped: MemoryEngine) -> None:
+        capped.store("JWT RS256 auth tokens for the authentication service")
+        capped.store("Redis cluster used for distributed session caching layer")
+        capped.store("PostgreSQL database schema design for users and accounts")
+        result = capped.store("Kubernetes deployment with HPA for the web frontend")
         assert result.get("evicted", 0) >= 1
 
-    def test_count_stays_at_cap_after_many_stores(
-        self, cap_settings: MyelinSettings
-    ) -> None:
-        configure(cap_settings)
+    def test_count_stays_at_cap_after_many_stores(self, capped: MemoryEngine) -> None:
         topics = [
             "JWT RS256 authentication approach",
             "Redis distributed session caching",
@@ -96,44 +87,38 @@ class TestStorageCap:
             "Vault secret rotation policy setup",
         ]
         for t in topics:
-            do_store(t)
-        status = do_status()
+            capped.store(t)
+        status = capped.status()
         assert status["memory_count"] <= 3
 
-    def test_cap_of_one(self, tmp_path: pytest.TempPathFactory) -> None:
-        cfg = MyelinSettings(
-            data_dir=tmp_path / ".myelin-cap1",
-            max_memories=1,
-            consolidation_interval=0,
-        )
-        configure(cfg)
-        do_store("JWT RS256 authentication approach for the API service")
-        do_store("PostgreSQL schema design for users and accounts table")
-        status = do_status()
+    def test_cap_of_one(self, tmp_settings: MyelinSettings) -> None:
+        engine = MemoryEngine(tmp_settings.model_copy(update={"max_memories": 1}))
+        engine.store("JWT RS256 authentication approach for the API service")
+        engine.store("PostgreSQL schema design for users and accounts table")
+        status = engine.status()
         assert status["memory_count"] == 1
 
-    def test_status_reports_max_memories(self, cap_settings: MyelinSettings) -> None:
-        configure(cap_settings)
-        status = do_status()
+    def test_status_reports_max_memories(self, capped: MemoryEngine) -> None:
+        status = capped.status()
         assert status["max_memories"] == 3
 
-    def test_no_evicted_key_when_under_cap(self, cap_settings: MyelinSettings) -> None:
-        configure(cap_settings)
-        result = do_store("JWT RS256 authentication for the API service only memory")
+    def test_no_evicted_key_when_under_cap(self, capped: MemoryEngine) -> None:
+        result = capped.store(
+            "JWT RS256 authentication for the API service only memory"
+        )
         assert "evicted" not in result
 
-    def test_eviction_does_not_affect_new_memory(
-        self, cap_settings: MyelinSettings
-    ) -> None:
+    def test_eviction_does_not_affect_new_memory(self, capped: MemoryEngine) -> None:
         """The just-stored memory should survive even if it evicts an older one."""
-        configure(cap_settings)
-        do_store("JWT RS256 authentication approach for the API service")
-        do_store("Redis cluster used for distributed session caching layer")
-        do_store("PostgreSQL database schema design for users and accounts")
-        new_result = do_store("Terraform VPC module provisioning on AWS infrastructure")
+        capped.store("JWT RS256 authentication approach for the API service")
+        capped.store("Redis cluster used for distributed session caching layer")
+        capped.store("PostgreSQL database schema design for users and accounts")
+        new_result = capped.store(
+            "Terraform VPC module provisioning on AWS infrastructure"
+        )
         # The new memory's ID is in the store (not evicted)
         assert new_result["status"] in ("stored", "updated")
-        status = do_status()
+        status = capped.status()
         assert status["memory_count"] == 3
 
 
@@ -208,30 +193,23 @@ class TestDecayTimer:
 
 
 # ---------------------------------------------------------------------------
-# DecayTimer — integration with server status
+# DecayTimer — as owned by the engine
 # ---------------------------------------------------------------------------
 
 
-class TestDecayTimerServerIntegration:
-    def test_timer_not_running_when_interval_zero(self) -> None:
-        status = do_status()
+class TestEngineDecayTimer:
+    def test_timer_not_running_when_interval_zero(self, engine: MemoryEngine) -> None:
+        status = engine.status()
         assert status["decay_timer_running"] is False
 
-    def test_timer_starts_when_interval_set(
-        self, tmp_path: pytest.TempPathFactory
-    ) -> None:
-        cfg = MyelinSettings(
-            data_dir=tmp_path / ".myelin2",
-            decay_interval_hours=24.0,
-            consolidation_interval=0,
+    def test_timer_runs_once_started(self, tmp_settings: MyelinSettings) -> None:
+        engine = MemoryEngine(
+            tmp_settings.model_copy(update={"decay_interval_hours": 24.0})
         )
-        configure(cfg)
-        # Manually start the timer (lifespan not running in tests)
-        from myelin.mcp import _get_decay_timer
-
-        _get_decay_timer().start()
+        # The MCP server starts the timer in its lifespan.
+        engine.decay_timer.start()
         try:
-            status = do_status()
-            assert status["decay_timer_running"] is True
+            assert engine.status()["decay_timer_running"] is True
         finally:
-            _get_decay_timer().stop()
+            engine.close()
+        assert engine._decay_timer is None
