@@ -1,33 +1,40 @@
 """Regression gate — fast dual-benchmark check for pipeline changes.
 
-Runs a stratified subset of LongMemEval_S + LoCoMo questions and diffs
-results against a frozen baseline.  Catches regressions before a full
-benchmark run.
+Runs the production scenario and a stratified subset of LongMemEval_S and
+LoCoMo, and diffs the scores against a frozen baseline.
 
 Subset sizes:
-    Smoke (default — every push to main):
+    Smoke (default — pull requests and every push to main):
         LongMemEval_S:  ~12 questions (2 per category)
         LoCoMo:         1 conversation (~100 questions)
-        Total runtime:  ~15 minutes
 
-    Full (release mode — blocks PyPI publish):
+    Full (release mode — runs on the release PR):
         LongMemEval_S:  ~54 questions (9 per category)
         LoCoMo:         2 conversations (~300 questions)
-        Total runtime:  ~60 minutes
 
 Usage:
-    # Create baseline from current best results:
-    uv run python -m benchmarks.regression.run --create-baseline
-
-    # Run smoke check (default, every main push):
+    # Run smoke check and compare with the baseline:
     uv run python -m benchmarks.regression.run
 
-    # Run full suite (release gate):
+    # Run full suite:
     uv run python -m benchmarks.regression.run --full
+
+    # Create baseline from current results:
+    uv run python -m benchmarks.regression.run --create-baseline
+
+Every question, conversation and the scenario builds its own store, so the
+work can be split over machines.  CI does that:
+
+    # On each of N machines: run one slice, write its raw results.
+    uv run python -m benchmarks.regression.run --shard 2/3 --out results/
+
+    # Afterwards, once: check that no slice is missing, score, compare.
+    uv run python -m benchmarks.regression.run --compare results/
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 import tempfile
@@ -83,12 +90,87 @@ def _select_locomo_subset(
 
 
 # ---------------------------------------------------------------------------
+# Shards — splitting the work over machines
+# ---------------------------------------------------------------------------
+
+Unit = tuple[str, str]  # (kind, id): one piece of work that builds its own store
+
+# Rough cost of one unit in seconds.  Only used to balance the shards.
+_COST = {"locomo": 900, "production": 200, "lme": 100}
+
+
+def _units(
+    lme_subset: list[dict[str, Any]], locomo_subset: list[dict[str, Any]]
+) -> list[Unit]:
+    """Every unit of work of a run, in a fixed order."""
+    return [
+        ("production", "scenario"),
+        *(("locomo", str(s["sample_id"])) for s in locomo_subset),
+        *(("lme", str(q["question_id"])) for q in lme_subset),
+    ]
+
+
+def _shard(units: list[Unit], index: int, count: int) -> list[Unit]:
+    """The units of shard *index* (1-based) out of *count*.
+
+    Heaviest units first, each to the shard with the least work so far.  The
+    result depends only on the arguments, so every machine computes the same
+    split and the shards never overlap.
+    """
+    loads = [0] * count
+    shards: list[list[Unit]] = [[] for _ in range(count)]
+    for unit in sorted(units, key=lambda u: -_COST[u[0]]):
+        lightest = loads.index(min(loads))
+        shards[lightest].append(unit)
+        loads[lightest] += _COST[unit[0]]
+    return shards[index - 1]
+
+
+def _load_shards(directory: Path, mode: str) -> dict[str, Any]:
+    """Merge the result files written by ``--shard`` runs; exit if incomplete.
+
+    A gate that scored only the slices that happened to arrive would pass
+    with questions missing, so every expected unit must be present exactly
+    once and all files must describe the same run.
+    """
+    files = sorted(directory.glob("**/shard-*.json"))
+    if not files:
+        sys.exit(f"ERROR: no shard results found under {directory}")
+    shards = [json.loads(f.read_text()) for f in files]
+    first = shards[0]
+    problems: list[str] = []
+    if any(
+        (s["mode"], s["of"], s["expected"]) != (mode, first["of"], first["expected"])
+        for s in shards
+    ):
+        problems.append(f"shards do not all describe the same {mode} run")
+    present = sorted(s["shard"] for s in shards)
+    if present != list(range(1, first["of"] + 1)):
+        problems.append(f"expected shards 1..{first['of']}, found {present}")
+    done = sorted(tuple(u) for s in shards for u in s["done"])
+    expected = sorted(tuple(u) for u in first["expected"])
+    if done != expected:
+        missing = sorted(set(expected) - set(done))
+        extra = sorted(u for u in set(done) if done.count(u) > 1)
+        problems.append(f"units missing: {missing}; done more than once: {extra}")
+    if problems:
+        sys.exit("ERROR: incomplete shard results\n  " + "\n  ".join(problems))
+    return {
+        "production": next(s["production"] for s in shards if s["production"]),
+        "lme": [r for s in shards for r in s["lme"]],
+        "locomo": [r for s in shards for r in s["locomo"]],
+    }
+
+
+# ---------------------------------------------------------------------------
 # Runners — reuse existing benchmark infrastructure
 # ---------------------------------------------------------------------------
 
 
 def _run_lme(subset: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Run LongMemEval subset through Myelin recall pipeline."""
+    if not subset:
+        return []
     from sentence_transformers import SentenceTransformer
 
     from benchmarks.longmemeval.run import run_instance
@@ -121,6 +203,8 @@ def _run_lme(subset: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _run_locomo(subset: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Run LoCoMo subset through Myelin recall pipeline."""
+    if not subset:
+        return []
     from sentence_transformers import SentenceTransformer
 
     from benchmarks.locomo.run import run_conversation
@@ -349,60 +433,137 @@ def _track_locomo_flips(
 # ---------------------------------------------------------------------------
 
 
+def _parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="python -m benchmarks.regression.run", description=__doc__.split("\n")[0]
+    )
+    parser.add_argument("--full", action="store_true", help="release-size subsets")
+    parser.add_argument(
+        "--create-baseline",
+        action="store_true",
+        help="save the results as the new baseline instead of comparing",
+    )
+    parser.add_argument(
+        "--shard",
+        metavar="I/N",
+        help="run only slice I of N and write its raw results to --out",
+    )
+    parser.add_argument("--out", type=Path, help="directory for --shard results")
+    parser.add_argument(
+        "--compare",
+        type=Path,
+        metavar="DIR",
+        help="score the --shard results in DIR against the baseline; runs nothing",
+    )
+    args = parser.parse_args()
+    if args.shard and not args.out:
+        parser.error("--shard needs --out")
+    if args.shard and (args.compare or args.create_baseline):
+        parser.error("--shard cannot be combined with --compare or --create-baseline")
+    return args
+
+
 def main() -> None:
     """Run regression gate or create baseline."""
-    create_baseline = "--create-baseline" in sys.argv
-    full = "--full" in sys.argv
+    args = _parse_args()
+    create_baseline = args.create_baseline
+    full = args.full
+    mode = "full" if full else "smoke"
 
     lme_per_type = _LME_PER_TYPE_FULL if full else _LME_PER_TYPE_SMOKE
     locomo_ids = _LOCOMO_CONV_IDS_FULL if full else _LOCOMO_CONV_IDS_SMOKE
     mode_label = "full (release)" if full else "smoke (push)"
 
-    baseline_dir = _BASELINE_ROOT / ("full" if full else "smoke")
+    baseline_dir = _BASELINE_ROOT / mode
 
-    # Load data
-    lme_path = _DATA_DIR / "longmemeval" / "data" / "longmemeval_s_cleaned.json"
-    locomo_path = _DATA_DIR / "locomo" / "data" / "locomo10.json"
+    if args.compare:
+        merged = _load_shards(args.compare, mode)
+        prod_results = merged["production"]
+        lme_results, locomo_results = merged["lme"], merged["locomo"]
+    else:
+        # Load data
+        lme_path = _DATA_DIR / "longmemeval" / "data" / "longmemeval_s_cleaned.json"
+        locomo_path = _DATA_DIR / "locomo" / "data" / "locomo10.json"
 
-    if not lme_path.exists() or not locomo_path.exists():
-        print("ERROR: Missing benchmark data files.", file=sys.stderr)
-        print(f"  LME: {lme_path} (exists={lme_path.exists()})", file=sys.stderr)
+        if not lme_path.exists() or not locomo_path.exists():
+            print("ERROR: Missing benchmark data files.", file=sys.stderr)
+            print(f"  LME: {lme_path} (exists={lme_path.exists()})", file=sys.stderr)
+            print(
+                f"  LoCoMo: {locomo_path} (exists={locomo_path.exists()})",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+
+        lme_data = json.loads(lme_path.read_text())
+        locomo_data = json.loads(locomo_path.read_text())
+
+        lme_subset = _select_lme_subset(lme_data, lme_per_type)
+        locomo_subset = _select_locomo_subset(locomo_data, locomo_ids)
+        units = _units(lme_subset, locomo_subset)
+        mine = units
+        if args.shard:
+            index, count = (int(part) for part in args.shard.split("/"))
+            if not 1 <= index <= count:
+                sys.exit(f"ERROR: --shard {args.shard}: need 1 <= I <= N")
+            mine = _shard(units, index, count)
+            mode_label += f", shard {index}/{count}"
+            lme_subset = [
+                q for q in lme_subset if ("lme", str(q["question_id"])) in mine
+            ]
+            locomo_subset = [
+                s for s in locomo_subset if ("locomo", str(s["sample_id"])) in mine
+            ]
+
+        print(f"\n{'=' * 60}", flush=True)
+        print(f"  Myelin Regression Gate  [{mode_label}]", flush=True)
+        print(f"{'=' * 60}", flush=True)
+        print(f"  LME subset:    {len(lme_subset)} questions", flush=True)
+        locomo_qa = sum(len(s["qa"]) for s in locomo_subset)
         print(
-            f"  LoCoMo: {locomo_path} (exists={locomo_path.exists()})", file=sys.stderr
+            f"  LoCoMo subset: {len(locomo_subset)} convs, {locomo_qa} QA", flush=True
         )
-        sys.exit(1)
+        print(f"{'─' * 60}", flush=True)
 
-    lme_data = json.loads(lme_path.read_text())
-    locomo_data = json.loads(locomo_path.read_text())
+        t0 = time.time()
 
-    lme_subset = _select_lme_subset(lme_data, lme_per_type)
-    locomo_subset = _select_locomo_subset(locomo_data, locomo_ids)
+        # Fast (~3 min) and exercises the real store/recall path, so it runs first.
+        prod_results = None
+        if ("production", "scenario") in mine:
+            print("\nRunning production scenario...", flush=True)
+            prod_results = production.run()
 
-    print(f"\n{'=' * 60}", flush=True)
-    print(f"  Myelin Regression Gate  [{mode_label}]", flush=True)
-    print(f"{'=' * 60}", flush=True)
-    print(f"  LME subset:    {len(lme_subset)} questions", flush=True)
-    locomo_qa = sum(len(s["qa"]) for s in locomo_subset)
-    print(f"  LoCoMo subset: {len(locomo_subset)} convs, {locomo_qa} QA", flush=True)
-    print(f"{'─' * 60}", flush=True)
+        print("\nRunning LongMemEval subset...", flush=True)
+        lme_results = _run_lme(lme_subset)
 
-    t0 = time.time()
+        print("\nRunning LoCoMo subset...", flush=True)
+        locomo_results = _run_locomo(locomo_subset)
 
-    # Fast (~3 min) and exercises the real store/recall path, so it runs first.
-    print("\nRunning production scenario...", flush=True)
-    prod_results = production.run()
+        elapsed = time.time() - t0
+        print(f"\nTotal time: {elapsed:.0f}s", flush=True)
+
+        if args.shard:
+            args.out.mkdir(parents=True, exist_ok=True)
+            out = args.out / f"shard-{index}-of-{count}.json"
+            out.write_text(
+                json.dumps(
+                    {
+                        "mode": mode,
+                        "shard": index,
+                        "of": count,
+                        "expected": units,
+                        "done": mine,
+                        "production": prod_results,
+                        "lme": lme_results,
+                        "locomo": locomo_results,
+                    }
+                )
+            )
+            print(f"\nShard results saved to {out}", flush=True)
+            return
+
     prod_scores = production.score(prod_results)
-
-    print("\nRunning LongMemEval subset...", flush=True)
-    lme_results = _run_lme(lme_subset)
     lme_scores = _score_lme(lme_results)
-
-    print("\nRunning LoCoMo subset...", flush=True)
-    locomo_results = _run_locomo(locomo_subset)
     locomo_scores = _score_locomo(locomo_results)
-
-    elapsed = time.time() - t0
-    print(f"\nTotal time: {elapsed:.0f}s", flush=True)
 
     if create_baseline:
         baseline_dir.mkdir(parents=True, exist_ok=True)
