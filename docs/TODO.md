@@ -5,8 +5,9 @@ What is in progress, what comes next, and the backlog. Finished work is not list
 ## Where things stand (2 Dec 2026)
 
 - **Released:** 0.5.0 (on PyPI).
-- **On `main`, not yet released:** graph colours (#89), note markers (#97), consolidation rebuild (#98), local-day dating with schema v4 (#99), exact "yesterday" (#100). The 0.6.0 release PR is open and its changelog is complete — ready to merge.
-- **Open branches:** `perf/lazy-models` → `main`: models load on first use, so `status`, `decay`, `consolidate` and `export` no longer wait for them.
+- **On `main`, not yet released:** graph colours (#89), note markers (#97), consolidation rebuild (#98), local-day dating with schema v4 (#99), exact "yesterday" (#100), models load on first use (#101).
+- **Release:** 0.6.0 is being held to batch more changes; the release PR stays open and updates itself.
+- **Open branches:** `refactor/memory-engine` → `main`: step (a) of item 3. `MemoryEngine` (`myelin/engine.py`) owns the stores and all operations; `mcp.py` is the transport layer; every CLI command and the dashboard run through one engine. `myelin stats` and `myelin graph` lost their own ChromaDB/SQLite readers and the second copy of the stats arithmetic. Output is unchanged; the one behaviour difference is that `myelin decay` now also cleans up co-access links of pruned memories, as the server's sweep already did.
 
 ## Next up, in order
 
@@ -21,10 +22,10 @@ One branch and one PR into `main` per item.
    - Every consolidation replays all memories and adds to each edge's weight again, so weights grow with the number of consolidations (it runs every 50 stores), not with real co-occurrence. Entities of forgotten memories also stay. A rebuild-style consolidation fixes both.
    - Two-letter acronyms are noisy (`VS` from "VS Code"); multi-word product names are not recognised without the `ner` extra.
 3. **`refactor/memory-engine`.**
-   - One engine class owning the vector store, Hebbian tracker, pins and entity graph; MCP, CLI, UI and benchmarks become thin clients (today the engine is module globals in `mcp.py`, and the CLI builds a bare `Hippocampus()`).
+   - (a) One engine class owning the vector store, Hebbian tracker, pins and entity graph, with MCP, CLI, UI and the production scenario as clients — done on `refactor/memory-engine`.
    - Split the ~530-line recall into named stages that record each score contribution (gives a real `debug-recall` and the "recall audit trail").
    - Name the inline constants (`n * 3`, `min_weight=0.3`, `alpha * 0.5`, …) as settings.
-   - Order of work, each a behaviour-preserving PR with the gate unchanged: (a) the engine class; (b) recall stages with a score trace; (c) constants as settings. Then the reranker fix (item 1) on top.
+   - Remaining order of work, each a behaviour-preserving PR with the gate unchanged: (b) recall stages with a score trace; (c) constants as settings. Then the reranker fix (item 1) on top.
    - Recall holds one lock for the whole pipeline, so overlapping recalls queue.
 4. **`feat/memory-provenance`.**
    - Fill `source` from the MCP handshake's client name when the caller passes none.
@@ -33,11 +34,12 @@ One branch and one PR into `main` per item.
    - PR-title check, so a mistyped or hidden-type title is caught before merge (the cause of the 0.5.0 changelog gap).
    - Test matrix for Python 3.11 / 3.12 / 3.13 (CI runs 3.13 only).
    - Speed up the unit suite (~7 min): most tests load the embedding model again; share one per session. Also stops tests reaching the Hugging Face Hub (intermittent failures under parallel runs).
-   - `tests/test_server.py` is a near-copy of `tests/test_mcp.py`; merge the few unique tests and delete it.
    - Coverage floor; mypy in pre-commit; type-check `benchmarks/`; unclosed-SQLite `ResourceWarning`s.
    - Optional: a lowest-allowed-versions job.
 
 ## Things to keep an eye on
+
+- **Documented but not implemented: the background worker.** `docs/architecture.md` ("Background Worker Parameters") describes `worker_decay_interval_hours`, `worker_queue_maxsize`, a `"consolidation": "scheduled"` response and a `"worker"` key in `myelin status`. None of these exist: `BackgroundWorker` in `myelin/background.py` is not used by any code path, consolidation runs inline every `consolidation_interval` stores, and periodic decay is off unless `decay_interval_hours` is set. `myelin/lock.py` (`DataDirLock`) is unused as well. Next small branch: delete both and correct the document; bring a worker back when the background-work item in the backlog is actually built.
 
 - **ChromaDB advisories.** Four open advisories with no patched release (GHSA-f4j7-r4q5-qw2c, GHSA-36p7-vc44-83pf, GHSA-2wm9-hf6c-p5cr, GHSA-xph7-9rjv-w5fr) are allow-listed in `ci.yml` because they are in ChromaDB's HTTP server and Myelin only uses the embedded client. Drop each entry when ChromaDB ships a fix; never add a server or `HttpClient` code path without revisiting.
 - **Timezones.** A memory's day is the local day on the machine that stored it. A data directory shared across timezones therefore mixes local days; fine for one person, approximate for a distributed team.
@@ -116,6 +118,7 @@ Worker infrastructure exists; these operations still block store/recall:
 
 ### Data management
 - [ ] Export/import round-trip fidelity — `myelin import` re-stores content, so access counts, timestamps, pins and the entity graph are lost (project, scope, type, tags and `agent_id` survive)
+- [ ] `myelin export` writes each record's keys in whatever order ChromaDB returns them, which changes between runs; sort them so two exports of the same data are byte-identical
 - [ ] Point-in-time backup (ChromaDB snapshot + SQLite `.backup()`)
 - [ ] Memory versioning — keep history when a preference is overwritten
 

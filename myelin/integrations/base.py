@@ -73,6 +73,6 @@ class Importer(ABC):
         list[tuple[str, dict[str, str]]]
             List of ``(content, metadata_kwargs)`` pairs.  ``metadata_kwargs``
             is a flat dict of **string** values suitable for passing directly
-            to ``do_store`` keyword arguments.
+            to ``MemoryEngine.store`` keyword arguments.
         """
         ...

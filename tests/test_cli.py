@@ -10,15 +10,13 @@ import pytest
 
 from myelin.cli import main
 from myelin.config import MyelinSettings
-from myelin.mcp import configure, do_recall
+from myelin.engine import MemoryEngine
 
 
 @pytest.fixture(autouse=True)
 def _isolate(tmp_settings: MyelinSettings, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Point CLI + server + hippocampus at temp directory for each test."""
-    configure(tmp_settings)
+    """Point the CLI at a temp directory for each test."""
     monkeypatch.setattr("myelin.cli.settings", tmp_settings)
-    monkeypatch.setattr("myelin.store.hippocampus.settings", tmp_settings)
 
 
 class TestVersionFlag:
@@ -49,7 +47,7 @@ class TestCmdStatus:
 
 class TestCmdImport:
     def test_import_keeps_agent_namespace(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+        self, engine: MemoryEngine, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
         backup = tmp_path / "backup.json"
         backup.write_text(
@@ -64,8 +62,8 @@ class TestCmdImport:
         )
         with patch("sys.argv", ["myelin", "import", str(backup)]):
             main()
-        assert do_recall("nightly reindex job") == []
-        assert len(do_recall("nightly reindex job", agent_id="ci-bot")) == 1
+        assert engine.recall("nightly reindex job") == []
+        assert len(engine.recall("nightly reindex job", agent_id="ci-bot")) == 1
 
 
 class TestCmdDecay:
@@ -117,11 +115,12 @@ class TestCmdExportMd:
         assert "Exported 0 memories" in capsys.readouterr().out
 
     def test_exported_file_has_frontmatter_and_content(
-        self, tmp_path: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str]
+        self,
+        engine: MemoryEngine,
+        tmp_path: pytest.TempPathFactory,
+        capsys: pytest.CaptureFixture[str],
     ) -> None:
-        from myelin.mcp import do_store
-
-        do_store(
+        engine.store(
             "This is a test memory",
             project="myproj",
             scope="tests",
@@ -140,10 +139,10 @@ class TestCmdExportMd:
         assert "This is a test memory" in text
         assert "Exported 1 memories" in capsys.readouterr().out
 
-    def test_file_named_by_memory_id(self, tmp_path: pytest.TempPathFactory) -> None:
-        from myelin.mcp import do_store
-
-        result = do_store("Another memory for naming test")
+    def test_file_named_by_memory_id(
+        self, engine: MemoryEngine, tmp_path: pytest.TempPathFactory
+    ) -> None:
+        result = engine.store("Another memory for naming test")
         mid = result["id"]
         out_dir = tmp_path / "named"
         with patch("sys.argv", ["myelin", "export-md", str(out_dir)]):
@@ -151,11 +150,9 @@ class TestCmdExportMd:
         assert (out_dir / f"{mid}.md").exists()
 
     def test_empty_metadata_fields_omitted(
-        self, tmp_path: pytest.TempPathFactory
+        self, engine: MemoryEngine, tmp_path: pytest.TempPathFactory
     ) -> None:
-        from myelin.mcp import do_store
-
-        do_store("Minimal memory to test that empty frontmatter fields are omitted")
+        engine.store("Minimal memory to test that empty frontmatter fields are omitted")
         out_dir = tmp_path / "min"
         with patch("sys.argv", ["myelin", "export-md", str(out_dir)]):
             main()
@@ -170,13 +167,12 @@ class TestCmdImportMd:
 
     def test_import_roundtrip(
         self,
+        engine: MemoryEngine,
         tmp_path: pytest.TempPathFactory,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         """export-md produces files that import-md can ingest without error."""
-        from myelin.mcp import do_store
-
-        do_store(
+        engine.store(
             "Roundtrip test memory for markdown export and import validation",
             project="demo",
             scope="roundtrip",

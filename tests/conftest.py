@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from myelin.config import MyelinSettings
+from myelin.engine import MemoryEngine
 from myelin.recall.activation import HebbianTracker
 from myelin.store.hippocampus import Hippocampus
 
@@ -42,6 +43,14 @@ def tmp_settings(tmp_path: Path) -> MyelinSettings:
 def hippocampus(tmp_settings: MyelinSettings) -> Hippocampus:
     """Hippocampus backed by a temp ChromaDB, isolated per test."""
     return Hippocampus(cfg=tmp_settings)
+
+
+@pytest.fixture()
+def engine(tmp_settings: MyelinSettings) -> Generator[MemoryEngine]:
+    """A memory engine on a disposable data directory, closed after the test."""
+    engine = MemoryEngine(tmp_settings)
+    yield engine
+    engine.close()
 
 
 @pytest.fixture()

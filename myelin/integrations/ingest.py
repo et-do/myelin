@@ -100,7 +100,7 @@ def ingest_file(
 
     Args:
         path: Path to the file to ingest (.txt, .md, or .json).
-        store_fn: Callable matching the ``do_store`` signature.
+        store_fn: Callable with the signature of ``MemoryEngine.store``.
         default_project: Project to use when the file has no frontmatter.
         default_scope: Scope to use when the file has no frontmatter.
         default_source: ``source`` field value for all stored memories.
@@ -235,7 +235,7 @@ def ingest_directory(
 
     Args:
         directory: Root directory to scan.
-        store_fn: Callable matching the ``do_store`` signature.
+        store_fn: Callable with the signature of ``MemoryEngine.store``.
         default_project: Project tag for files without frontmatter.
         default_scope: Scope tag for files without frontmatter.
         default_source: Source tag for all stored memories.

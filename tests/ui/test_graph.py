@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from myelin.config import MyelinSettings
+from myelin.engine import MemoryEngine
 from myelin.store.neocortex import SemanticNetwork
 
 # ---------------------------------------------------------------------------
@@ -112,85 +112,24 @@ class TestGetGraph:
 
 
 class TestCmdGraph:
-    def _run_graph_server(
-        self, net: SemanticNetwork, tmp_settings: MyelinSettings
-    ) -> tuple[str, threading.Thread]:
-        """Start cmd_graph in a background thread, return (url, thread)."""
-        import myelin.cli as cli_mod
-
-        # Patch SemanticNetwork so cmd_graph uses our fixture net
-        cli_mod.__dict__.get("_get_net")
-
-        import socket
-
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            port = s.getsockname()[1]
-
-        args = argparse.Namespace(
-            port=port,
-            min_weight=0.0,
-            limit=300,
-            no_open=True,
-        )
-
-        # Monkeypatch SemanticNetwork inside cmd_graph's local scope
-        import myelin.store.neocortex as nc_mod
-
-        _orig_cls = nc_mod.SemanticNetwork
-
-        class _PatchedNet(SemanticNetwork):
-            def __init__(self, **kwargs: object) -> None:  # type: ignore[override]
-                pass  # skip real init
-
-            def get_graph(self, **kwargs: object) -> dict:  # type: ignore[override]
-                return net.get_graph()
-
-        nc_mod.SemanticNetwork = _PatchedNet  # type: ignore[assignment]
-        ready = threading.Event()
-
-        def _serve() -> None:
-            ready.set()
-            try:
-                cli_mod.cmd_graph(args)
-            except Exception:
-                pass
-
-        t = threading.Thread(target=_serve, daemon=True)
-        t.start()
-        ready.wait(timeout=2)
-        nc_mod.SemanticNetwork = _orig_cls  # type: ignore[assignment]
-        return f"http://127.0.0.1:{port}", t
-
-    def test_graph_html_served(
-        self, net: SemanticNetwork, tmp_settings: MyelinSettings
-    ) -> None:
+    def test_graph_html_served(self, engine: MemoryEngine) -> None:
+        """The page carries the graph and the memories of the engine it is given."""
         import socket
         import time
 
         import myelin.cli as cli_mod
-        import myelin.store.neocortex as nc_mod
 
-        _orig_cls = nc_mod.SemanticNetwork
+        engine.neocortex.add_relationship("jwt", "auth", weight=2.0)
+        engine.store("The auth service signs every JWT with a rotating RS256 key")
 
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
 
-        captured_net = net
-
-        class _PatchedNet(SemanticNetwork):  # type: ignore[override]
-            def __init__(self, **_: object) -> None:
-                pass
-
-            def get_graph(self, **_: object) -> dict:  # type: ignore[override]
-                return captured_net.get_graph()
-
-        nc_mod.SemanticNetwork = _PatchedNet  # type: ignore[assignment]
-
         args = argparse.Namespace(port=port, min_weight=0.0, limit=300, no_open=True)
 
-        t = threading.Thread(target=cli_mod.cmd_graph, args=(args,), daemon=True)
+        # Daemon thread: the server runs until the test process exits.
+        t = threading.Thread(target=cli_mod.cmd_graph, args=(args, engine), daemon=True)
         t.start()
         # Wait for the port, not a fixed time: under a loaded test run the
         # server thread can take several seconds to import and bind.
@@ -201,25 +140,17 @@ class TestCmdGraph:
                     break
             time.sleep(0.1)
 
-        nc_mod.SemanticNetwork = _orig_cls  # type: ignore[assignment]
+        resp = urllib.request.urlopen(f"http://127.0.0.1:{port}", timeout=10)
+        body = resp.read().decode("utf-8")
+        assert "myelin" in body
+        data = json.loads(body.split("/*APP_DATA*/")[1].split(";")[0].rstrip())
+        assert {n["id"] for n in data["graph"]["nodes"]} == {"jwt", "auth"}
+        assert data["stats"]["total"] == 1
+        assert "RS256" in data["all_memories"][0]["content"]
+        # The memory mentions both entities, so each node links back to it.
+        assert set(data["graph"]["memories"]) == {"jwt", "auth"}
 
-        try:
-            resp = urllib.request.urlopen(f"http://127.0.0.1:{port}", timeout=10)
-            body = resp.read().decode("utf-8")
-            assert "myelin" in body
-            assert "APP_DATA" in body
-            # Graph data injected
-            data = json.loads(body.split("/*APP_DATA*/")[1].split(";")[0].rstrip())
-            assert len(data["graph"]["nodes"]) > 0
-            assert "all_memories" in data
-            assert "stats" in data
-        finally:
-            # Daemon thread dies with test process
-            pass
-
-    def test_graph_html_contains_d3_script(
-        self, net: SemanticNetwork, tmp_settings: MyelinSettings
-    ) -> None:
+    def test_graph_html_contains_d3_script(self) -> None:
         """Smoke test: HTML template loads D3 from CDN."""
         import importlib.resources
 

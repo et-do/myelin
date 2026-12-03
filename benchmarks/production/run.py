@@ -1,9 +1,8 @@
 """Run the production-shaped scenario through the real store/recall path.
 
-Everything goes through ``myelin.mcp`` (``do_store``, ``do_recall``,
-``do_pin``, ``do_forget``) against a throwaway data directory — the same
-functions the MCP tools call — so gating, chunking, namespaces, dating,
-Hebbian reinforcement and pin injection are all exercised.
+Everything goes through a ``MemoryEngine`` on a throwaway data directory —
+the same methods the MCP tools call — so gating, chunking, namespaces,
+dating, Hebbian reinforcement and pin injection are all exercised.
 
 Usage:
     uv run python -m benchmarks.production.run
@@ -16,16 +15,18 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from myelin import mcp
 from myelin.config import MyelinSettings
+from myelin.engine import MemoryEngine
 
 from .scenario import FORGOTTEN, MEMORIES, QUERIES, UPDATES
 
 _TOP_K = 5
 
 
-def _store(item: dict[str, Any], content: str, **extra: Any) -> dict[str, Any]:
-    return mcp.do_store(
+def _store(
+    engine: MemoryEngine, item: dict[str, Any], content: str, **extra: Any
+) -> dict[str, Any]:
+    return engine.store(
         content,
         project=item.get("project", ""),
         scope=item.get("scope", ""),
@@ -46,21 +47,21 @@ def _stored_on(item: dict[str, Any]) -> datetime | None:
     return None
 
 
-def _backdate(memory_id: str, then: datetime) -> None:
+def _backdate(engine: MemoryEngine, memory_id: str, then: datetime) -> None:
     """Make a memory look as if it had been stored at *then*.
 
     The one step that cannot go through the public path: the store always
     stamps "now".
     """
-    mcp._get_hippocampus()._collection.update(
+    engine.hippocampus._collection.update(
         ids=[memory_id],
         metadatas=[{"created_at": then.isoformat(), "session_date": then.toordinal()}],
     )
 
 
-def _load() -> dict[str, str]:
+def _load(engine: MemoryEngine) -> dict[str, str]:
     """Store the scenario; return stored-memory id (parent id) -> scenario key."""
-    hc = mcp._get_hippocampus()
+    hc = engine.hippocampus
     key_of: dict[str, str] = {}
 
     def remember(key: str, stored: dict[str, Any]) -> None:
@@ -70,22 +71,22 @@ def _load() -> dict[str, str]:
         key_of[parent or stored["id"]] = key
 
     for item in MEMORIES:
-        stored = _store(item, item["content"])
+        stored = _store(engine, item, item["content"])
         remember(item["key"], stored)
         then = _stored_on(item)
         if then is not None:
-            _backdate(stored["id"], then)
+            _backdate(engine, stored["id"], then)
         if item.get("pin"):
-            mcp.do_pin(stored["id"])
+            engine.pin(stored["id"])
 
     for item in UPDATES:
-        remember(item["replaces"], _store(item, item["old"]))
-        remember(item["key"], _store(item, item["new"], overwrite=True))
+        remember(item["replaces"], _store(engine, item, item["old"]))
+        remember(item["key"], _store(engine, item, item["new"], overwrite=True))
 
     for item in FORGOTTEN:
-        stored = _store(item, item["content"])
+        stored = _store(engine, item, item["content"])
         remember(item["key"], stored)
-        mcp.do_forget(stored["id"])
+        engine.forget(stored["id"])
 
     return key_of
 
@@ -93,12 +94,12 @@ def _load() -> dict[str, str]:
 def run() -> list[dict[str, Any]]:
     """Run every query; one result dict per query."""
     data_dir = Path(tempfile.mkdtemp(prefix="myelin-production-eval-"))
-    mcp.configure(MyelinSettings(data_dir=data_dir, consolidation_interval=0))
-    key_of = _load()
+    engine = MemoryEngine(MyelinSettings(data_dir=data_dir, consolidation_interval=0))
+    key_of = _load(engine)
 
     results: list[dict[str, Any]] = []
     for q in QUERIES:
-        recalled = mcp.do_recall(
+        recalled = engine.recall(
             q["query"],
             n_results=_TOP_K,
             project=q.get("project", ""),
@@ -129,7 +130,7 @@ def run() -> list[dict[str, Any]]:
                 "R@5": bool(ok_at_5),
             }
         )
-    mcp.shutdown()
+    engine.close()
     return results
 
 

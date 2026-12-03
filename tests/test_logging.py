@@ -4,18 +4,12 @@ from __future__ import annotations
 
 import json
 import logging
-from unittest.mock import patch
 
 import pytest
 
 from myelin.config import MyelinSettings
 from myelin.log import JSONFormatter, request_id, setup_logging
-from myelin.mcp import (
-    _track,
-    configure,
-    shutdown,
-    warm_up,
-)
+from myelin.mcp import _track
 from myelin.store.hippocampus import Hippocampus
 
 # ------------------------------------------------------------------
@@ -149,79 +143,6 @@ class TestWarmUp:
     def test_hippocampus_warm_up(self, hippocampus: Hippocampus) -> None:
         """warm_up() runs without error on a fresh Hippocampus."""
         hippocampus.warm_up()
-
-    def test_server_warm_up(self, tmp_settings: MyelinSettings) -> None:
-        """Server-level warm_up() initialises singletons."""
-        configure(tmp_settings)
-        warm_up()
-        # After warm_up, hippocampus should be initialized
-        import myelin.mcp as _mcp_mod
-
-        assert _mcp_mod._hippocampus is not None
-
-
-# ------------------------------------------------------------------
-# Graceful shutdown
-# ------------------------------------------------------------------
-
-
-class TestShutdown:
-    def test_shutdown_closes_stores(self, tmp_settings: MyelinSettings) -> None:
-        """shutdown() closes all initialised stores."""
-        configure(tmp_settings)
-
-        # Force initialization of all stores
-        from myelin.mcp import do_recall, do_status, do_store
-
-        do_store("Test memory for shutdown verification here")
-        do_recall("test")  # initialises _hebbian
-        do_status()  # initialises _neocortex + _thalamus
-
-        import myelin.mcp as srv
-
-        assert srv._hebbian is not None
-        assert srv._neocortex is not None
-        assert srv._thalamus is not None
-
-        # Patch close methods to verify they're called
-        with (
-            patch.object(srv._hebbian, "close", wraps=srv._hebbian.close) as mock_heb,
-            patch.object(
-                srv._neocortex, "close", wraps=srv._neocortex.close
-            ) as mock_neo,
-            patch.object(
-                srv._thalamus, "close", wraps=srv._thalamus.close
-            ) as mock_thal,
-        ):
-            shutdown()
-            mock_heb.assert_called_once()
-            mock_neo.assert_called_once()
-            mock_thal.assert_called_once()
-
-        # Decay timer should also be cleared
-        assert srv._decay_timer is None
-
-    def test_shutdown_stops_running_decay_timer(
-        self, tmp_path: pytest.TempPathFactory
-    ) -> None:
-        """shutdown() stops the decay timer if it is running."""
-        cfg = MyelinSettings(data_dir=tmp_path / ".myelin", decay_interval_hours=24.0)  # type: ignore[arg-type]
-        configure(cfg)
-
-        import myelin.mcp as srv
-
-        timer = srv._get_decay_timer()
-        timer.start()
-        assert timer.is_running
-
-        shutdown()
-        assert not timer.is_running
-        assert srv._decay_timer is None
-
-    def test_shutdown_tolerates_uninitialized(self) -> None:
-        """shutdown() is safe to call when nothing is initialized."""
-        configure(MyelinSettings(data_dir="/tmp/myelin_test_empty"))
-        shutdown()  # should not raise
 
 
 # ------------------------------------------------------------------

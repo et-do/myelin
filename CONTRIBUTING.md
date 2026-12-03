@@ -244,9 +244,10 @@ myelin/               # Core library
   ui/                 # Browser-based admin dashboard
     serve.py          # Graph data builder + HTTP server
     graph.html        # 3-tab SPA (Graph | Overview | Memories)
-  mcp.py              # MCP server exposing tools to AI agents
+  engine.py           # MemoryEngine: owns every store; all operations live here
+  mcp.py              # MCP server: exposes the engine as tools
+  cli.py              # CLI: runs engine operations from the terminal
   background.py       # Background worker + decay timer threads
-  cli.py              # CLI interface
   config.py           # Configuration (pydantic-settings)
   models.py           # Pydantic data models
 tests/                # Unit tests (pytest)

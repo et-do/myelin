@@ -13,47 +13,31 @@ import json
 import socket
 import threading
 import webbrowser
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from ..engine import MemoryEngine
 
 # ---------------------------------------------------------------------------
 # Data helpers
 # ---------------------------------------------------------------------------
 
 
-def load_chromadb_raw(
-    data_dir: Any,
-) -> tuple[list[str], list[str], list[dict[str, Any]]]:
-    """Return (ids, docs, metas) from ChromaDB without loading the embedding model."""
-    try:
-        import chromadb
-
-        client = chromadb.PersistentClient(path=str(data_dir / "chroma"))
-        collection = client.get_collection("memories")
-        result = collection.get(include=["documents", "metadatas"])
-        return (
-            result.get("ids") or [],
-            result.get("documents") or [],
-            [dict(m) for m in (result.get("metadatas") or [])],
-        )
-    except Exception:
-        return [], [], []
-
-
 def enrich_graph_with_memories(
     graph_data: dict[str, Any],
-    ids: list[str],
-    docs: list[str],
-    metas: list[dict[str, Any]],
+    memories: list[dict[str, Any]],
 ) -> None:
-    """Enrich graph nodes with memory snippets and project/type metadata."""
+    """Enrich graph nodes with memory snippets and project/type metadata.
+
+    *memories* is the output of ``MemoryEngine.memories()``.
+    """
     node_set = {n["id"].lower() for n in graph_data["nodes"]}
     entity_mems: dict[str, list[dict[str, str]]] = {}
     all_projects: set[str] = set()
     all_memory_types: set[str] = set()
 
-    for mid, doc, meta in zip(ids, docs, metas):
-        if not doc or meta is None:
-            continue
+    for meta in memories:
+        mid, doc = meta["id"], meta["content"]
         doc_lower = doc.lower()
         project = str(meta.get("project") or "")
         scope = str(meta.get("scope") or "")
@@ -95,19 +79,19 @@ def enrich_graph_with_memories(
 
 
 def build_memories_and_stats(
-    ids: list[str],
-    docs: list[str],
-    metas: list[dict[str, Any]],
+    memories: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Build the full memory list and aggregate stats dict for the dashboard."""
+    """Build the full memory list and aggregate stats dict for the dashboard.
+
+    *memories* is the output of ``MemoryEngine.memories()``.
+    """
     all_memories: list[dict[str, Any]] = []
     by_type: dict[str, int] = {}
     by_project: dict[str, int] = {}
     by_scope: dict[str, int] = {}
 
-    for mid, doc, meta in zip(ids, docs, metas):
-        if not doc or meta is None:
-            continue
+    for meta in memories:
+        mid, doc = meta["id"], meta["content"]
         project = str(meta.get("project") or "")
         scope = str(meta.get("scope") or "")
         mtype = str(meta.get("memory_type") or "general")
@@ -169,17 +153,14 @@ def _load_template() -> str:
         ).read()
 
 
-def serve_graph(args: argparse.Namespace) -> None:
+def serve_graph(args: argparse.Namespace, engine: MemoryEngine) -> None:
     """Build the app payload and start the local HTTP server."""
-    from ..config import settings
-    from ..store.neocortex import SemanticNetwork
-
-    net = SemanticNetwork()
-    graph_data = net.get_graph(min_weight=args.min_weight, limit_nodes=args.limit)
-
-    ids, docs, metas = load_chromadb_raw(settings.data_dir)
-    enrich_graph_with_memories(graph_data, ids, docs, metas)
-    all_memories, stats = build_memories_and_stats(ids, docs, metas)
+    graph_data = engine.neocortex.get_graph(
+        min_weight=args.min_weight, limit_nodes=args.limit
+    )
+    memories = engine.memories()
+    enrich_graph_with_memories(graph_data, memories)
+    all_memories, stats = build_memories_and_stats(memories)
 
     payload_json = json.dumps(
         {
