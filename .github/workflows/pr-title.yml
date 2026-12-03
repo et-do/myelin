@@ -1,0 +1,35 @@
+name: PR title
+
+# Pull requests are squash-merged and the title becomes the commit message,
+# which is all release-please reads when it writes the release notes.  A
+# title it cannot parse ("Fix:", "feature:", no colon) is skipped silently,
+# so the change would be missing from the notes.  This check catches that
+# before the merge, and says whether the title's type is listed in the notes.
+on:
+  pull_request:
+    branches: [main]
+    # "edited" covers a changed title.
+    types: [opened, edited, reopened, synchronize]
+
+concurrency:
+  group: pr-title-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+permissions:
+  contents: read
+
+jobs:
+  title:
+    name: PR title
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Check the title
+        env:
+          # Passed through the environment, never pasted into the script.
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: python3 .github/check_pr_title.py

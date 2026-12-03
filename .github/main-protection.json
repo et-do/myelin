@@ -54,6 +54,9 @@
           },
           {
             "context": "Release gate"
+          },
+          {
+            "context": "PR title"
           }
         ]
       }

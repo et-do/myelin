@@ -80,7 +80,7 @@ Release notes are for people who install Myelin. Use `docs:` only for documentat
 
 PRs are squash-merged, and release-please reads only the squash commit's **title** (the PR title). Everything else in the PR is invisible to the changelog. So:
 
-- Each user-visible change gets its own PR into `main`, titled with its own `feat:` / `fix:`.
+- Each user-visible change gets its own PR into `main`, titled with its own `feat:` / `fix:`. The **PR title** check rejects a title release-please could not parse (`Fix:`, `feature:`, a missing colon); try one locally with `python3 .github/check_pr_title.py "fix: something"`.
 - Never fold a `feat:` or `fix:` into a PR whose title has another type — only the title reaches the release notes, so the feature or fix disappears from them. (This is how 0.3.0 and 0.5.0 each lost entries.)
 - If stacked branches are merged down into one PR anyway, give that PR the most significant type as its title and list the rest in the PR description so release-please picks them up:
 
@@ -159,6 +159,7 @@ People run Myelin against data directories created by earlier releases, so a cha
 | **Unit & integration tests** | PR + push to main | yes | `pytest` with coverage report. |
 | **Build distribution** | PR + push to main | yes | Builds wheel + sdist; uploads as artifact. |
 | **Dependency vulnerability audit** | PR only | no | OSV database scan of new dependencies. |
+| **PR title** | PR, and again when its title is edited | yes | The title must be a conventional commit with a type from `release-please-config.json`; it becomes the squash commit that release-please reads. The check's message says whether that type is listed in the release notes. |
 | **Tests against newest allowed deps** | Weekly (Monday 05:00 UTC) + manual | no | Installs the newest versions `pyproject.toml` allows instead of `uv.lock`, then runs `myelin status` and `pytest`. This is what a fresh `uv tool install` gets. |
 | **Regression gate** (smoke) | PRs and pushes to main that touch `myelin/**` or `benchmarks/**` (PRs also `uv.lock`) | no | Production scenario + ~12 LME + 1 LoCoMo, split over 3 parallel jobs; fails if recall drops >2pp from baseline. |
 | **Release gate** (full regression) | The Release PR, on every update | yes | Production scenario + ~54 LME + 2 LoCoMo, split over 6 parallel jobs. Skipped, which counts as passing, on every other PR. |
