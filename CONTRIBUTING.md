@@ -124,9 +124,11 @@ Releases are fully automated via [release-please](https://github.com/googleapis/
 
 1. Merge PRs with conventional commits into `main`
 2. Release-please accumulates changes and opens a **Release PR** with a version bump + CHANGELOG
-3. When you're ready to cut a release, merge the Release PR
+3. Every update of the Release PR runs the full regression set (the **Release gate** check). When you're ready to cut a release, wait for that check to be green on the PR's latest commit, then merge the Release PR
 4. A GitHub Release + version tag is created automatically
-5. The tag triggers `publish.yml`: full regression gate (~60 min) → PyPI publish if it passes
+5. The tag triggers `publish.yml`, which builds the package and uploads it to PyPI
+
+The gate runs before the tag exists on purpose: a failure then blocks the merge instead of leaving a release on GitHub that PyPI does not have.
 
 You never need to manually edit the version number.
 
@@ -158,9 +160,10 @@ People run Myelin against data directories created by earlier releases, so a cha
 | **Build distribution** | PR + push to main | yes | Builds wheel + sdist; uploads as artifact. |
 | **Dependency vulnerability audit** | PR only | no | OSV database scan of new dependencies. |
 | **Tests against newest allowed deps** | Weekly (Monday 05:00 UTC) + manual | no | Installs the newest versions `pyproject.toml` allows instead of `uv.lock`, then runs `myelin status` and `pytest`. This is what a fresh `uv tool install` gets. |
-| **Regression gate** (smoke) | Push to main (`myelin/**` changes) | no (post-merge) | ~12 LME + 1 LoCoMo; fails if recall drops >2pp from baseline. |
+| **Regression gate** (smoke) | PRs and pushes to main that touch `myelin/**` or `benchmarks/**` (PRs also `uv.lock`) | no | Production scenario + ~12 LME + 1 LoCoMo, split over 3 parallel jobs; fails if recall drops >2pp from baseline. |
+| **Release gate** (full regression) | The Release PR, on every update | yes | Production scenario + ~54 LME + 2 LoCoMo, split over 6 parallel jobs. Skipped, which counts as passing, on every other PR. |
 | **Latency benchmarks** | Weekly (Monday 06:00 UTC) + manual | no | `pytest-benchmark` micro-timings for store/recall. |
-| **Full regression + publish** | `v*` tag push (every release) | — | ~54 LME + 2 LoCoMo (~110 min); blocks PyPI publish on failure. |
+| **Publish** | `v*` tag push (every release) | — | Builds and uploads to PyPI. No gate of its own: the Release gate has already passed. |
 
 ### Dependencies
 
@@ -315,22 +318,34 @@ the committed JSON files are the authoritative reference.
 **Updating the baseline** — run this locally after a genuine improvement (e.g. a new
 algorithm that scores higher) and commit the resulting JSON files:
 ```bash
-# Smoke baseline (fast, ~15 min):
+# Smoke baseline:
 uv run python -m benchmarks.regression.run --create-baseline
 
-# Full baseline (~110 min — only needed before a release if full scores changed):
+# Full baseline (only needed if full scores changed):
 uv run python -m benchmarks.regression.run --full --create-baseline
 ```
 
-**Smoke** (default, ~15 min — runs on every push to main that touches `myelin/`):
+**Smoke** (default — CI runs it on pull requests and pushes to main that touch the code):
 ```bash
 uv run python -m benchmarks.regression.run
 ```
 
-**Full** (~110 min — runs as a gate before every PyPI release):
+**Full** (CI runs it on the Release PR):
 ```bash
 uv run python -m benchmarks.regression.run --full
 ```
+
+On one machine the smoke set takes about 45 minutes and the full set a few hours, because every question builds its own store. CI splits the work over parallel jobs, which you can also do by hand:
+
+```bash
+# On each of N machines: one slice, raw results only
+uv run python -m benchmarks.regression.run --shard 2/3 --out results/
+
+# Once, with all result files in one folder: score and compare
+uv run python -m benchmarks.regression.run --compare results/
+```
+
+`--compare` exits with an error if any slice is missing or any unit of work appears twice, so a partial run can never pass.
 
 ### Latency Benchmarks
 

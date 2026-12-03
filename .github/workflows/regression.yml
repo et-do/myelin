@@ -1,26 +1,49 @@
 name: Regression
 
+# Recall-quality gate: the production scenario plus samples of LongMemEval
+# and LoCoMo, compared with the baseline in benchmarks/regression/baseline/.
+#
+# - Smoke (12 questions, 1 conversation): on pull requests that touch the
+#   code and again on every push to main.
+# - Full (54 questions, 2 conversations): on the release PR, called from
+#   ci.yml, so a release is tested before its tag exists.
+#
+# The work is split over parallel jobs.  Each shard runs a slice and uploads
+# its raw results; the last job scores them together and fails if any slice
+# is missing.
 on:
   push:
     branches: [main]
     paths:
       - "myelin/**"
-      - "benchmarks/regression/**"
-      - "benchmarks/production/**"
-  # Called by publish.yml on tag push (full=true) and by manual workflow_dispatch.
+      - "benchmarks/**"
+  # Dependency updates can change what recall returns, so the lockfile
+  # counts as code here.
+  pull_request:
+    branches: [main]
+    paths:
+      - "myelin/**"
+      - "benchmarks/**"
+      - "uv.lock"
   workflow_call:
     inputs:
       full:
-        description: "Run full benchmark suite (release mode — ~60 min)"
+        description: "Run the full benchmark set (release mode)"
         type: boolean
         default: false
   # Manual trigger for running smoke or full regression on demand.
   workflow_dispatch:
     inputs:
       full:
-        description: "Run full benchmark suite"
+        description: "Run the full benchmark set"
         type: boolean
         default: false
+
+# A newer commit on the same pull request replaces the run in progress.
+# Runs on main are never cancelled.
+concurrency:
+  group: regression-${{ github.workflow }}-${{ github.ref }}-${{ inputs.full && 'full' || 'smoke' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -29,13 +52,45 @@ permissions:
   contents: read
 
 jobs:
-  regression:
-    name: Regression gate
+  # ── Plan ─────────────────────────────────────────────────────────────────
+  # How many shards: sized so that each takes about 15-20 minutes.
+  plan:
+    name: Plan shards
+    # The release PR also changes the lockfile, but it gets the full set
+    # through ci.yml (which calls this workflow with full: true); do not
+    # run the smoke set next to it.
+    if: ${{ inputs.full || github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release-please--') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 180
-    # No if: condition needed. The path filter on the push trigger already
-    # prevents smoke from firing on release commits (which only touch
-    # pyproject.toml/CHANGELOG.md, not myelin/** or benchmarks/regression/**).
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+      count: ${{ steps.plan.outputs.count }}
+      flag: ${{ steps.plan.outputs.flag }}
+    steps:
+      - name: Choose the number of shards
+        id: plan
+        run: |
+          if [[ "${{ inputs.full }}" == "true" ]]; then
+            echo 'shards=[1, 2, 3, 4, 5, 6]' >> "$GITHUB_OUTPUT"
+            echo 'count=6' >> "$GITHUB_OUTPUT"
+            echo 'flag=--full' >> "$GITHUB_OUTPUT"
+          else
+            echo 'shards=[1, 2, 3]' >> "$GITHUB_OUTPUT"
+            echo 'count=3' >> "$GITHUB_OUTPUT"
+            echo 'flag=' >> "$GITHUB_OUTPUT"
+          fi
+
+  # ── Shards ───────────────────────────────────────────────────────────────
+  shard:
+    name: Shard ${{ matrix.shard }} of ${{ needs.plan.outputs.count }}
+    needs: [plan]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      # Let the other shards finish: the report then shows everything that
+      # regressed, not only the first failure.
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -80,13 +135,49 @@ jobs:
         if: steps.locomo-cache.outputs.cache-hit != 'true'
         run: bash benchmarks/locomo/download_data.sh
 
-      # Baseline files are committed in benchmarks/regression/baseline/ and
-      # serve as the stable reference. No cache needed — rolling caches cause
-      # false positives when a lucky run inflates the stored scores.
-      - name: Run regression check
-        run: |
-          FULL_FLAG=""
-          if [[ "${{ inputs.full }}" == "true" ]]; then
-            FULL_FLAG="--full"
-          fi
-          uv run python -m benchmarks.regression.run $FULL_FLAG
+      - name: Run this shard
+        run: >
+          uv run python -m benchmarks.regression.run ${{ needs.plan.outputs.flag }}
+          --shard ${{ matrix.shard }}/${{ needs.plan.outputs.count }}
+          --out regression-results
+
+      - name: Upload shard results
+        uses: actions/upload-artifact@v7
+        with:
+          name: regression-shard-${{ matrix.shard }}
+          path: regression-results/
+          retention-days: 7
+
+  # ── Gate ─────────────────────────────────────────────────────────────────
+  # Baseline files are committed in benchmarks/regression/baseline/ and serve
+  # as the stable reference.
+  #
+  # Runs even when a shard failed, so that the failure is reported here: the
+  # comparison refuses to score an incomplete set of results.  (A job that is
+  # merely skipped would count as passing.)
+  regression:
+    name: Regression gate
+    needs: [plan, shard]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: Install dependencies
+        run: uv sync --extra dev
+
+      - name: Download shard results
+        uses: actions/download-artifact@v8
+        with:
+          pattern: regression-shard-*
+          path: regression-results
+
+      - name: Compare with the baseline
+        run: >
+          uv run python -m benchmarks.regression.run ${{ needs.plan.outputs.flag }}
+          --compare regression-results

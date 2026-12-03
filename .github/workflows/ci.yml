@@ -66,7 +66,21 @@ jobs:
         uses: astral-sh/setup-uv@v7
       - name: Install dependencies
         run: uv sync --extra dev
+      # The tests load the embedding model and the cross-encoder.  Without
+      # this cache every run downloads both, in several test processes at
+      # once, which is slow and occasionally fails.  Same key as the
+      # regression workflow, so the two share one cache.
+      - name: Cache HuggingFace models
+        id: hf-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/huggingface
+          key: hf-models-${{ hashFiles('myelin/config.py') }}
+          restore-keys: hf-models-
       - name: pytest
+        env:
+          # With the models restored, do not contact the Hub at all.
+          HF_HUB_OFFLINE: ${{ steps.hf-cache.outputs.cache-hit == 'true' && '1' || '0' }}
         run: uv run pytest -q --tb=short --cov=myelin --cov-report=term-missing
 
   # ── Build ─────────────────────────────────────────────────────────────────
@@ -89,6 +103,33 @@ jobs:
           name: dist
           path: dist/
           retention-days: 7
+
+  # ── Release gate ─────────────────────────────────────────────────────────
+  # The release PR (opened and kept up to date by release-please) runs the
+  # full benchmark set, so a release is tested before it is merged and
+  # tagged.  Publishing then only has to build and upload: a tag can no
+  # longer exist on GitHub while PyPI is missing the package.
+  full-regression:
+    name: Full regression
+    if: ${{ github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--') }}
+    needs: [lint]
+    uses: ./.github/workflows/regression.yml
+    with:
+      full: true
+
+  # One check with a fixed name for the branch ruleset.  On every other pull
+  # request it is skipped, which counts as passing.
+  release-gate:
+    name: Release gate
+    needs: [full-regression]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: The full regression run must have passed
+        run: |
+          result="${{ needs.full-regression.result }}"
+          echo "Full regression: $result"
+          [[ "$result" == "success" ]]
 
   # ── Security ──────────────────────────────────────────────────────────────
   # Scans dependency changes in PRs for known vulnerabilities (OSV database).

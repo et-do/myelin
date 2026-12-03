@@ -46,6 +46,7 @@ One branch and one PR into `main` per item.
 - **Dependabot.** Check the weekly grouped PRs are not too noisy; split the group if a failure is hard to trace.
 - **Schema versioning covers the memory collection only.** When a SQLite store (Hebbian, pins, entity graph) or the gist collection first needs a layout change, version it with `PRAGMA user_version` from the same `migrate()` entry point.
 - **`myelin/ui/graph.html` has no browser test.** Its JavaScript is only checked at string level.
+- **The split regression gate is new in CI (Dec 2026).** Checked before merging: three slices run one after another locally give exactly the baseline scores, the unit suite passes with the Hugging Face Hub switched off, and the workflows pass `actionlint`. The workflows themselves only run for real on GitHub, so watch the first runs: a PR that touches `myelin/` should show three "Shard" jobs and a "Regression gate" job; the Release PR should show "Release gate" running the full set in six jobs; on every other PR "Release gate" should be skipped without blocking the merge. The ruleset change in `.github/main-protection.json` takes effect when it reaches `main`.
 
 ## Benchmarks and evaluation
 
