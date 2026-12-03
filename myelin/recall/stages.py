@@ -45,10 +45,17 @@ def blend_with_reranker(
     reranker: Neocortex,
     alpha: float,
     stage: str = "reranker",
+    min_spread: float = 0.0,
 ) -> None:
     """Replace each score with a blend of the cross-encoder's and its own.
 
     The step it records carries the cross-encoder's raw score as its signal.
+
+    *min_spread* guards against a cross-encoder with no opinion.  When it
+    finds none of the candidates relevant, its scores differ only by noise;
+    rescaling that noise to the full range would let it outvote the previous
+    score.  A spread below *min_spread* is therefore divided by *min_spread*
+    instead, so the cross-encoder's say shrinks with its spread.
 
     Both are scaled to the range 0 to 1 over this candidate list first, so the result is
     ``alpha * cross-encoder + (1 - alpha) * previous score``.
@@ -56,7 +63,7 @@ def blend_with_reranker(
     ce_scores = reranker.rerank(query, [r.memory.content for r in results])
     ce_min = min(ce_scores)
     ce_max = max(ce_scores)
-    ce_range = ce_max - ce_min if ce_max > ce_min else 1.0
+    ce_range = max(ce_max - ce_min, min_spread) if ce_max > ce_min else 1.0
     bi_scores = [r.score for r in results]
     bi_min = min(bi_scores)
     bi_max = max(bi_scores)

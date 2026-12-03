@@ -112,8 +112,9 @@ Each probe passes through these stages:
 - **d. Perirhinal gist boost** — sessions matching gist search:
   - `score *= 1.0 + perirhinal_boost (0.5) × gist similarity`
 - **e. Gist retrieval pathway** — injects best chunks from high-scoring gist sessions (batch ChromaDB lookup by `parent_id`)
-- **f. Cross-encoder re-ranking** (`store/hippocampus.py`) — blends CE and bi-encoder scores:
+- **f. Cross-encoder re-ranking** (`recall/stages.py`) — blends CE and bi-encoder scores:
   - `score = α × CE_normalized + (1-α) × bi_normalized` where `α = neocortex_weight (0.6)`
+  - Both are rescaled to 0–1 over the candidates. If the cross-encoder's best and worst raw scores are less than `neocortex_min_spread` (8) apart, it has no real preference among them, and the difference is divided by 8 instead of being stretched to the full range, so its noise cannot outvote the embedding search.
 - **g. Time-cell boost** (`recall/time_cells.py`) — detects temporal expressions (`"3 days ago"`, `"last Tuesday"`, `"in March"`) with ± buffer windows (±1 day for days, ±3 for weeks, ±7 for months):
   - Recency formula: `boost = 2^(-age_days / half_life_days)`
   - Additive: `score += temporal_boost (0.6)` for date-range matches

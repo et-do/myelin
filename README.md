@@ -655,6 +655,7 @@ All parameters use environment variables with a `MYELIN_` prefix. Defaults work 
 | `multiprobe` | `true` | 3-probe retrieval (original + keywords + entity-expanded) |
 | `neocortex_rerank` | `true` | Cross-encoder re-ranking |
 | `neocortex_weight` | `0.6` | CE/bi-encoder blend (0.0–1.0) |
+| `neocortex_min_spread` | `8.0` | When the cross-encoder's scores for the candidates differ by less than this, it has no real preference, and its say in the ranking shrinks in proportion (0 = always count it in full). Tuned for the default cross-encoder. |
 | `cross_encoder_model` | `ms-marco-MiniLM-L-6-v2` | Cross-encoder model (22M params) |
 | `lateral_k` | `1` | Max results per session/scope (0 = off) |
 

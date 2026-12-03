@@ -526,6 +526,7 @@ class Hippocampus:
                 self._reranker,
                 cfg.neocortex_weight * 0.5,
                 stage="merged_reranker",
+                min_spread=cfg.neocortex_min_spread,
             )
 
         # The blend rescaled every score, so the time-window boost each
@@ -619,7 +620,13 @@ class Hippocampus:
         # BEFORE lateral inhibition, so diversity is enforced on its ranking
         # rather than removing candidates it might have promoted.
         if self._reranker is not None and cfg.neocortex_rerank and results:
-            blend_with_reranker(query, results, self._reranker, cfg.neocortex_weight)
+            blend_with_reranker(
+                query,
+                results,
+                self._reranker,
+                cfg.neocortex_weight,
+                min_spread=cfg.neocortex_min_spread,
+            )
             sort_by_score(results)
 
         # Time-cell boost, after the blend so it survives the rescaling.

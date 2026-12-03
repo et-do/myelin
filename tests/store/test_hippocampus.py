@@ -371,6 +371,43 @@ class TestUpsert:
         assert hc.count() <= original_count
 
 
+class _NoOpinionReranker:
+    """A cross-encoder that finds nothing relevant.
+
+    Every score sits at the model's floor; the unrelated memory happens to
+    come out 0.4 above the right one.
+    """
+
+    def rerank(self, query: str, passages: list[str]) -> list[float]:
+        return [-11.0 if "Invoices" in p else -11.4 for p in passages]
+
+    def close(self) -> None:
+        pass
+
+
+class TestRerankerWithoutAnOpinion:
+    """Paraphrased questions about short notes: the embedding search finds the
+    right memory, and the cross-encoder scores every candidate as unrelated.
+    Its noise used to be stretched to the full range and decide the order."""
+
+    def _first(self, cfg: MyelinSettings) -> str:
+        hc = Hippocampus(cfg=cfg, reranker=_NoOpinionReranker())  # type: ignore[arg-type]
+        hc.store("To roll back a release, revert the tag bump in the gitops repo")
+        hc.store("Invoices are generated on the first working day of each month")
+        return hc.recall("how do I undo a bad production release")[0].memory.content
+
+    def test_embedding_search_winner_stays_first(
+        self, tmp_settings: MyelinSettings
+    ) -> None:
+        assert "roll back" in self._first(tmp_settings)
+
+    def test_without_the_guard_the_noise_decides(
+        self, tmp_settings: MyelinSettings
+    ) -> None:
+        unguarded = tmp_settings.model_copy(update={"neocortex_min_spread": 0.0})
+        assert "Invoices" in self._first(unguarded)
+
+
 class TestConstruction:
     def test_ephemeral_construction(self) -> None:
         """Hippocampus with ephemeral=True uses clean in-memory ChromaDB."""
