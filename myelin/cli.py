@@ -194,6 +194,26 @@ def cmd_graph(args: argparse.Namespace, engine: MemoryEngine) -> None:
     serve_graph(args, engine)
 
 
+# What each recorded ranking stage means, for `debug-recall`.
+_STAGE_LABELS = {
+    "similarity": "embedding similarity",
+    "gist_injection": "found through its session summary",
+    "topic_overlap": "shares topic keywords with the query",
+    "speaker": "speaker named in the query",
+    "gist": "session summary matches",
+    "recency": "recent",
+    "reranker": "cross-encoder blend",
+    "time_window": "dated in the period asked for",
+    "probe_query": "kept from: the query as asked",
+    "probe_keywords": "kept from: the query's keywords",
+    "probe_expanded": "kept from: the query plus related entities",
+    "merged_reranker": "cross-encoder blend, merged candidates",
+    "shared_evidence": "several chunks of this memory matched",
+    "related_entities": "mentions entities related to the query",
+    "co_access": "recalled together with other results before",
+}
+
+
 def cmd_debug_recall(args: argparse.Namespace, engine: MemoryEngine) -> None:
     data = engine.debug_recall(
         query=args.query,
@@ -289,6 +309,11 @@ def cmd_debug_recall(args: argparse.Namespace, engine: MemoryEngine) -> None:
         lines = [preview[i : i + chunk] for i in range(0, len(preview), chunk)]
         for line in lines:
             print(f"    {line}")
+        # Each stage that touched this result, and the score it left.
+        for step in r["steps"]:
+            label = _STAGE_LABELS.get(step["stage"], step["stage"])
+            signal = f"  [{step['signal']:.4f}]" if step["signal"] is not None else ""
+            print(f"      {step['score']:>8.4f}  {label}{signal}")
     print()
     _sep("═")
     print()

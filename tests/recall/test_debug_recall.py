@@ -160,6 +160,92 @@ class TestDoDebugRecallWithMemories:
 
 
 # ---------------------------------------------------------------------------
+# The recorded steps
+# ---------------------------------------------------------------------------
+
+
+class TestDebugRecallSteps:
+    """debug_recall reports what the recall itself recorded."""
+
+    def _seed(self, engine: MemoryEngine) -> None:
+        engine.store("We decided to use JWT with RS256 for the authentication service")
+        engine.store("Redis is used for session caching in the production environment")
+        engine.store("The deploy pipeline runs on ArgoCD with canary releases")
+
+    def test_steps_start_at_similarity_and_end_at_the_final_score(
+        self, engine: MemoryEngine
+    ) -> None:
+        self._seed(engine)
+        top = engine.debug_recall("JWT authentication decision")["results"][0]
+        steps = top["steps"]
+        assert steps[0]["stage"] == "similarity"
+        assert steps[0]["score"] == top["bi_encoder_sim"]
+        assert steps[-1]["score"] == top["final_score"]
+
+    def test_reranker_step_carries_the_cross_encoder_score(
+        self, engine: MemoryEngine
+    ) -> None:
+        self._seed(engine)
+        for r in engine.debug_recall("JWT authentication decision")["results"]:
+            reranked = [s for s in r["steps"] if s["stage"].endswith("reranker")]
+            assert reranked, r["steps"]
+            assert reranked[-1]["signal"] == r["ce_score"]
+
+    def test_names_the_search_each_result_was_kept_from(
+        self, engine: MemoryEngine
+    ) -> None:
+        self._seed(engine)
+        for r in engine.debug_recall("JWT authentication decision")["results"]:
+            probes = [s["stage"] for s in r["steps"] if s["stage"].startswith("probe_")]
+            assert len(probes) == 1
+            assert probes[0] in {"probe_query", "probe_keywords", "probe_expanded"}
+
+    def test_reports_the_run_without_scoring_anything_again(
+        self, engine: MemoryEngine
+    ) -> None:
+        """It used to embed the query and run the cross-encoder a second time."""
+        self._seed(engine)
+        hc = engine.hippocampus
+        assert hc._reranker is not None
+        calls = {"rerank": 0, "encode": 0}
+        rerank, encode = hc._reranker.rerank, hc._embedder.encode
+
+        def counting_rerank(query: str, passages: list[str]) -> list[float]:
+            calls["rerank"] += 1
+            return rerank(query, passages)
+
+        def counting_encode(*args: object, **kwargs: object) -> object:
+            calls["encode"] += 1
+            return encode(*args, **kwargs)
+
+        with (
+            patch.object(hc._reranker, "rerank", counting_rerank),
+            patch.object(hc._embedder, "encode", counting_encode),
+        ):
+            hc.recall("JWT authentication decision", agent_id="")
+            plain = dict(calls)
+            calls.update(rerank=0, encode=0)
+            engine.debug_recall("JWT authentication decision")
+
+        assert calls == plain
+
+    def test_co_access_step_appears_after_memories_were_recalled_together(
+        self, engine: MemoryEngine
+    ) -> None:
+        engine.store("We use JWT RS256 tokens for authentication in the service")
+        engine.store("The auth service validates tokens on every API request")
+        engine.recall("JWT authentication token validation")
+        engine.recall("JWT authentication token validation")
+
+        results = engine.debug_recall("JWT authentication")["results"]
+        co_access = [
+            s for r in results for s in r["steps"] if s["stage"] == "co_access"
+        ]
+        assert co_access
+        assert all(s["signal"] > 0 for s in co_access)
+
+
+# ---------------------------------------------------------------------------
 # Hebbian weight appears after co-recall
 # ---------------------------------------------------------------------------
 
@@ -205,6 +291,9 @@ class TestCmdDebugRecall:
         out = capsys.readouterr().out
         assert "QUERY PLAN" in out
         assert "AMYGDALA GATE" in out
+        # Each result lists the stages that scored it.
+        assert "embedding similarity" in out
+        assert "cross-encoder blend" in out
         assert "RESULTS" in out
 
     def test_json_flag(

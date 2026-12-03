@@ -68,6 +68,16 @@ class TestSortAndKey:
         assert memory_key(whole) == whole.memory.id
 
 
+class TestScoreRecord:
+    def test_note_records_the_stage_and_the_score_it_left(self) -> None:
+        result = _result("a", 0.5)
+        result.score = 0.75
+        result.note("some_stage", signal=3.0)
+        result.score = 0.9
+        result.note("another_stage")
+        assert result.steps == [("some_stage", 0.75, 3.0), ("another_stage", 0.9, None)]
+
+
 class TestBlendWithReranker:
     def test_blends_both_scores_on_a_zero_to_one_scale(self) -> None:
         results = [_result("first", 0.8), _result("second", 0.4)]
@@ -78,6 +88,10 @@ class TestBlendWithReranker:
         assert reranker.seen == ("the question", ["first", "second"])
         # first: 0.6 * 0 + 0.4 * 1; second: 0.6 * 1 + 0.4 * 0
         assert [r.score for r in results] == pytest.approx([0.4, 0.6])
+        # Each result records the blend and the cross-encoder's raw score.
+        assert [r.steps[-1].stage for r in results] == ["reranker", "reranker"]
+        assert [r.steps[-1].signal for r in results] == [-2.0, 6.0]
+        assert [r.steps[-1].score for r in results] == [r.score for r in results]
 
     def test_weight_zero_keeps_the_original_ranking(self) -> None:
         results = [_result("first", 0.8), _result("second", 0.4)]
@@ -102,6 +116,8 @@ class TestBoostTimeWindow:
         assert named is True
         assert old.score == pytest.approx(0.8)
         assert new.score == pytest.approx(0.9)
+        assert [s.stage for s in old.steps] == ["time_window"]
+        assert new.steps == []
 
     def test_query_without_a_period_changes_nothing(self) -> None:
         now = datetime(2026, 12, 2, 15, 0)
@@ -144,6 +160,8 @@ class TestBoostSharedEvidence:
         assert strong.score > 0.5
         assert weak.score == 0.4
         assert alone.score == 0.6
+        assert [(s.stage, s.signal) for s in strong.steps] == [("shared_evidence", 2.0)]
+        assert weak.steps == [] and alone.steps == []
 
     def test_more_chunks_mean_a_larger_boost(self) -> None:
         two = [_result(f"a{i}", 0.5, parent="a") for i in range(2)]
@@ -164,6 +182,8 @@ class TestBoostRelatedEntities:
         assert found is True
         assert mentions.score == pytest.approx(0.5 * (1.0 + cfg.spreading_boost))
         assert other.score == 0.5
+        assert [s.stage for s in mentions.steps] == ["related_entities"]
+        assert other.steps == []
 
     def test_nothing_related_changes_nothing(self) -> None:
         results = [_result("Kai Tanaka reviewed the migration", 0.5)]

@@ -568,11 +568,25 @@ myelin debug-recall "what auth approach did we pick?" [-n N] [--project P] [--sc
 Output includes:
 - **Query plan** — what the PFC query planner inferred (memory type, scope, signals)
 - **Amygdala gate** — whether the query would be accepted if stored
-- **Results** with per-result score breakdown:
-  - `bi` — raw bi-encoder cosine similarity from ChromaDB
-  - `ce` — cross-encoder re-rank score
+- **Results**, each with a headline and the list of ranking stages that touched it:
+  - `bi` — cosine similarity in the search that found the memory
+  - `ce` — the cross-encoder's raw score for the query and this memory
   - `hebbian` — co-access weight accumulated from prior co-recalls
-  - `final_score` — after Hebbian boost (the score used for ranking)
+  - `score` — the final score used for ranking
+  - one line per stage, in order, with the score that stage left behind. A number in brackets is what the stage measured (keyword overlap, the cross-encoder's score, co-access weight).
+
+```
+  #1  score=1.0000  bi=0.6467  ce=8.6380  hebbian=0.000
+  5d0042934c0b…  [search / — / episodic]  access=2
+    Kai Tanaka owns the search indexing pipeline for Project Alpha
+        0.6467  embedding similarity
+        0.7632  shares topic keywords with the query  [0.6000]
+        1.0000  cross-encoder blend  [8.6380]
+        1.0000  kept from: the query as asked
+        1.0000  cross-encoder blend, merged candidates  [8.6380]
+```
+
+The stages are recorded by the recall itself, so they show what happened in this run. A cross-encoder blend rescales every candidate's score to the range 0 to 1, which is why scores can drop at that step. With `--json`, each result carries the same list as `steps` (`stage`, `score`, `signal`).
 
 > [!NOTE]
 > If running from a dev checkout instead of an installed package, prefix with `uv run`: `uv run myelin status`

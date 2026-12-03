@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from .background import DecayTimer
 from .config import MyelinSettings, settings
-from .models import MemoryMetadata, RecallResult
+from .models import MemoryMetadata, RecallResult, ScoreStep
 from .recall import HebbianTracker, find_lru, find_stale
 
 # myelin.store, the reranker and myelin.integrations pull in chromadb and,
@@ -351,7 +351,7 @@ class MemoryEngine:
                 # Pins follow the same boundaries as recall: the caller's
                 # namespace plus shared, and never another project's pins.
                 pinned_results = [
-                    RecallResult(memory=m, score=2.0)
+                    RecallResult(memory=m, score=2.0, steps=[ScoreStep("pinned", 2.0)])
                     for m in hc.get_by_ids(missing_pin_ids)
                     if (m.metadata.agent_id or "") in {agent_id, ""}
                     and (not project or m.metadata.project in {project, None})
@@ -632,12 +632,12 @@ class MemoryEngine:
         memory_type: str = "",
         agent_id: str = "",
     ) -> dict[str, Any]:
-        """Recall with full pipeline transparency for debugging.
+        """Recall, and report how each result got its score.
 
-        Runs the normal recall pipeline then annotates each result with:
-        - Raw bi-encoder cosine similarity from ChromaDB
-        - Cross-encoder score (CE re-run on the result set)
-        - Total Hebbian co-weight accumulated for this result in the set
+        Every result carries ``steps``: the ranking stages that touched it,
+        in order, each with the score it left behind and, where the stage
+        measured something, that number (``signal``).  The steps are recorded
+        by the recall itself, so they describe this run exactly.
 
         Also reports what the query planner inferred and which filters were
         applied automatically vs. explicitly.
@@ -646,21 +646,14 @@ class MemoryEngine:
         from .store.amygdala import passes_gate
 
         hc = self.hippocampus
-        memory_count = hc.count()
-
-        # --- 1. Query plan (what PFC would infer) ---
         qplan = _plan_query(query)
-
-        # --- 2. Amygdala gate check on the query text ---
-        # Shows whether the query itself would be accepted if stored.
-        # Useful for diagnosing why a very short or near-duplicate query
-        # produces unexpected results.
+        # Whether the query text itself would be accepted as a memory: a very
+        # short query explains some odd results.
         gate_ok, gate_reason = passes_gate(query, cfg=self.cfg)
 
-        # --- 3. Read-only recall (full 3-probe pipeline, no Hebbian reinforce) ---
-        # We use hc.recall() + hebbian.boost() directly to avoid writing
-        # Hebbian state or thalamus touch records during a diagnostic call.
-        raw_results = hc.recall(
+        # hc.recall() and hebbian.boost() rather than self.recall(): a
+        # diagnostic call must not reinforce co-access links or touch pins.
+        results = hc.recall(
             query,
             n_results=n_results,
             project=project or None,
@@ -670,92 +663,49 @@ class MemoryEngine:
             agent_id=agent_id,
             reference_date=datetime.now(UTC),
         )
-        if raw_results:
-            raw_results = self.hebbian.boost(raw_results)
+        if results:
+            results = self.hebbian.boost(results)
+        hebbian_weights = self.hebbian.lookup_weights([r.memory.id for r in results])
 
-        results: list[dict[str, Any]] = [
-            {
-                "id": r.memory.id,
-                "content": r.memory.content,
-                "score": round(r.score, 4),
-                "project": r.memory.metadata.project,
-                "scope": r.memory.metadata.scope,
-                "memory_type": r.memory.metadata.memory_type,
-                "access_count": r.memory.access_count,
-            }
-            for r in raw_results
-        ]
+        def last(result: RecallResult, *stages: str) -> ScoreStep | None:
+            return next((s for s in reversed(result.steps) if s.stage in stages), None)
 
-        filters_applied: dict[str, Any] = {
-            "project": project or None,
-            "language": language or None,
-            "scope": scope or None,
-            "memory_type": memory_type or None,
-            "agent_id": agent_id or None,
-            "auto_memory_type": qplan.memory_type if not memory_type else None,
-            "auto_scope": qplan.scope_hint if not scope else None,
-        }
-
-        if not results:
-            return {
-                "query": query,
-                "query_plan": {
-                    "memory_type": qplan.memory_type,
-                    "scope_hint": qplan.scope_hint,
-                    "signals": qplan.signals,
-                },
-                "gate_check": {"would_store": gate_ok, "reason": gate_reason},
-                "filters_applied": filters_applied,
-                "memory_count": memory_count,
-                "results": [],
-            }
-
-        # --- 4. Raw bi-encoder similarity (post-hoc ChromaDB query) ---
-        bi_sim_map: dict[str, float] = {}
-        with hc._lock:
-            query_emb = hc._embedder.encode(query).tolist()
-            n_fetch = min(max(n_results * 8, 50), memory_count)
-            raw = hc._collection.query(
-                query_embeddings=[query_emb],
-                n_results=n_fetch,
-                include=["distances"],
-            )
-        if raw.get("ids") and raw["ids"][0]:
-            for rid, dist in zip(raw["ids"][0], raw["distances"][0]):
-                bi_sim_map[rid] = round(1.0 - float(dist), 4)
-
-        # --- 5. CE scores (re-run on result set against original query) ---
-        ce_score_map: dict[str, float] = {}
-        if hc._reranker is not None and self.cfg.neocortex_rerank:
-            passages = [r["content"] for r in results]
-            raw_ce = hc._reranker.rerank(query, passages)
-            for r, cs in zip(results, raw_ce):
-                ce_score_map[r["id"]] = round(float(cs), 4)
-
-        # --- 6. Hebbian co-weights for this result set ---
-        result_ids = [r["id"] for r in results]
-        hebbian_weights = self.hebbian.lookup_weights(result_ids)
-
-        # --- 7. Enrich results ---
         debug_results = []
-        for i, r in enumerate(results):
-            rid = r["id"]
-            preview = r["content"]
+        for rank, r in enumerate(results, start=1):
+            similarity = last(r, "similarity")
+            reranked = last(r, "merged_reranker", "reranker")
+            preview = r.memory.content
             if len(preview) > 150:
                 preview = preview[:147] + "..."
             debug_results.append(
                 {
-                    "rank": i + 1,
-                    "id": rid,
-                    "final_score": r["score"],
-                    "bi_encoder_sim": bi_sim_map.get(rid),
-                    "ce_score": ce_score_map.get(rid),
-                    "hebbian_weight": hebbian_weights.get(rid, 0.0),
-                    "memory_type": r.get("memory_type"),
-                    "scope": r.get("scope"),
-                    "project": r.get("project"),
-                    "access_count": r.get("access_count", 0),
+                    "rank": rank,
+                    "id": r.memory.id,
+                    "final_score": round(r.score, 4),
+                    # Cosine similarity in the search that found the memory.
+                    "bi_encoder_sim": round(similarity.score, 4)
+                    if similarity
+                    else None,
+                    # The cross-encoder's raw score for (query, memory).
+                    "ce_score": (
+                        round(reranked.signal, 4)
+                        if reranked and reranked.signal is not None
+                        else None
+                    ),
+                    "hebbian_weight": hebbian_weights.get(r.memory.id, 0.0),
+                    "memory_type": r.memory.metadata.memory_type,
+                    "scope": r.memory.metadata.scope,
+                    "project": r.memory.metadata.project,
+                    "access_count": r.memory.access_count,
                     "content_preview": preview,
+                    "steps": [
+                        {
+                            "stage": s.stage,
+                            "score": round(s.score, 4),
+                            "signal": None if s.signal is None else round(s.signal, 4),
+                        }
+                        for s in r.steps
+                    ],
                 }
             )
 
@@ -767,7 +717,15 @@ class MemoryEngine:
                 "signals": qplan.signals,
             },
             "gate_check": {"would_store": gate_ok, "reason": gate_reason},
-            "filters_applied": filters_applied,
-            "memory_count": memory_count,
+            "filters_applied": {
+                "project": project or None,
+                "language": language or None,
+                "scope": scope or None,
+                "memory_type": memory_type or None,
+                "agent_id": agent_id or None,
+                "auto_memory_type": qplan.memory_type if not memory_type else None,
+                "auto_scope": qplan.scope_hint if not scope else None,
+            },
+            "memory_count": hc.count(),
             "results": debug_results,
         }
