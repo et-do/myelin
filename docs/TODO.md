@@ -2,14 +2,16 @@
 
 What is in progress, what comes next, and the backlog. Finished work is not listed here: see `CHANGELOG.md` for what shipped and `git log` for the rest. Working rules live in `CLAUDE.md` and `CONTRIBUTING.md`.
 
-## Where things stand (2 Dec 2026)
+## Where things stand (3 Dec 2026)
 
 - **Released:** 0.5.0 (on PyPI).
 - **On `main`, not yet released:** graph colours (#89), note markers (#97), consolidation rebuild (#98), local-day dating with schema v4 (#99), exact "yesterday" (#100), models load on first use (#101).
-- **Release:** 0.6.0 is being held to batch more changes; the release PR stays open and updates itself.
+- **Release:** 0.6.0 is being held to batch more changes; the release PR stays open and updates itself. Its notes currently list two plan-only PRs (#95, #96) under Documentation; to drop them before releasing, add a `BEGIN_COMMIT_OVERRIDE` / `END_COMMIT_OVERRIDE` block with a `chore:` title to each merged PR's description.
 - **Open branches, in merge order:**
   1. `refactor/memory-engine` → `main`: step (a) of item 3. `MemoryEngine` (`myelin/engine.py`) owns the stores and all operations; `mcp.py` is the transport layer; every CLI command and the dashboard run through one engine. `myelin stats` and `myelin graph` lost their own ChromaDB/SQLite readers and the second copy of the stats arithmetic. Output is unchanged; the one behaviour difference is that `myelin decay` now also cleans up co-access links of pruned memories, as the server's sweep already did.
   2. `docs/remove-phantom-worker` → `main` (stacked on 1): `docs/architecture.md` described a background worker, two settings and a `status` key that never existed. The section is gone, the two real settings (`decay_interval_hours`, `consolidation_interval`) say what they do, and the unused `BackgroundWorker` class and its tests are deleted.
+  3. `refactor/recall-stages` → `main` (stacked on 2): step (b) of item 3, first half. Recall is split into named stages; the ones that work on a list of candidates are functions in `myelin/recall/stages.py` with their own tests. No result changes: 1,049 recall results across 185 queries are identical before and after, and the gate is unchanged.
+  - Independent of the three: `chore/changelog-types` → `main` corrects which commit types CONTRIBUTING.md says reach the release notes.
 
 ## Next up, in order
 
@@ -25,9 +27,10 @@ One branch and one PR into `main` per item.
    - Two-letter acronyms are noisy (`VS` from "VS Code"); multi-word product names are not recognised without the `ner` extra.
 3. **`refactor/memory-engine`.**
    - (a) One engine class owning the vector store, Hebbian tracker, pins and entity graph, with MCP, CLI, UI and the production scenario as clients — done on `refactor/memory-engine`.
-   - Split the ~530-line recall into named stages that record each score contribution (gives a real `debug-recall` and the "recall audit trail").
+   - (b) Recall split into named stages — done on `refactor/recall-stages`. Still to do: each stage records what it did to a score, and `debug-recall` prints that record instead of re-running parts of the pipeline (today it runs a second search and a second cross-encoder pass, which need not match what recall did). That is a `feat:` and also the "recall audit trail" in the backlog.
    - Name the inline constants (`n * 3`, `min_weight=0.3`, `alpha * 0.5`, …) as settings.
-   - Remaining order of work, each a behaviour-preserving PR with the gate unchanged: (b) recall stages with a score trace; (c) constants as settings. Then the reranker fix (item 1) on top.
+   - Remaining order of work: the score record and new `debug-recall` (b, second half); (c) constants as settings, behaviour-preserving with the gate unchanged. Then the reranker fix (item 1) on top.
+   - A way to check a recall refactor in 3 minutes instead of 45: dump every result and score for the production scenario's queries before and after, and compare the files. Worth turning into a script under `benchmarks/` if (c) needs it again.
    - Recall holds one lock for the whole pipeline, so overlapping recalls queue.
 4. **`feat/memory-provenance`.**
    - Fill `source` from the MCP handshake's client name when the caller passes none.

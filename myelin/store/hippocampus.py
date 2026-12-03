@@ -10,8 +10,8 @@ metadata for filtered retrieval. Handles:
 from __future__ import annotations
 
 import logging
-import math
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -23,6 +23,14 @@ from ..log import suppress_noisy_loggers
 from ..models import Memory, MemoryMetadata, RecallResult
 from ..recall.query_planner import plan as plan_query
 from ..recall.reranker import Neocortex
+from ..recall.stages import (
+    blend_with_reranker,
+    boost_related_entities,
+    boost_shared_evidence,
+    boost_time_window,
+    limit_per_memory,
+    sort_by_score,
+)
 from ..recall.time_cells import (
     has_relative_temporal_expression,
     memory_day,
@@ -68,16 +76,6 @@ def _matches_where(meta: dict[str, Any], where: dict[str, Any]) -> bool:
         elif actual != val:
             return False
     return True
-
-
-def _session_key(result: RecallResult) -> str:
-    """Identity of the stored memory a result belongs to.
-
-    All chunks of one ``store()`` call share a ``parent_id``.  Diversity and
-    evidence aggregation group on that — never on ``scope``, which in real
-    use is a broad domain label ("auth") shared by many unrelated memories.
-    """
-    return result.memory.metadata.parent_id or result.memory.id
 
 
 class _LazyEmbedder:
@@ -392,6 +390,7 @@ class Hippocampus:
     ) -> list[RecallResult]:
         if self._collection.count() == 0:
             return []
+        cfg = self._settings
 
         # Auto-infer reference_date: when no explicit date is provided,
         # check if the query contains a relative temporal expression
@@ -404,15 +403,14 @@ class Hippocampus:
         if reference_date is not None:
             reference_date = naive_local(reference_date)
 
-        n = min(
-            n_results or self._settings.default_n_results,
-            self._collection.count(),
-        )
+        n = min(n_results or cfg.default_n_results, self._collection.count())
 
-        def _probe(q: str, n_res: int) -> list[RecallResult]:
+        def probe(q: str) -> list[RecallResult]:
+            # Each probe returns three times what the caller asked for, so
+            # the stages below have candidates to choose from.
             return self._recall_single(
                 q,
-                n_results=n_res,
+                n_results=n * 3,
                 project=project,
                 language=language,
                 scope=scope,
@@ -422,173 +420,112 @@ class Hippocampus:
                 reference_date=reference_date,
             )
 
-        # Multi-probe recall: run multiple query variants and merge.
-        # Each probe runs the full single-query pipeline including
-        # cross-encoder re-ranking (EC boost, perirhinal, time cells, CE).
-        # We use the probes to assemble a wider candidate pool, but keep
-        # each result's cross-encoder score for ranking — RRF would
-        # flatten the score distribution and destroy ranking precision.
-        if self._settings.multiprobe:
-            pool_n = n * 3  # match non-multiprobe retrieval depth
-
-            # Probe 1: original query (full pipeline)
-            r1 = _probe(query, pool_n)
-
-            # Probe 2: keyword-focused (just extracted keywords)
-            query_kws = extract_keywords(query, top_n=8)
-            kw_query = " ".join(query_kws) if query_kws else query
-            r2 = _probe(kw_query, pool_n)
-
-            # Probe 3: entity-expanded query (if semantic network available)
-            r3: list[RecallResult] = []
-            neo = self._semantic_network
-            if neo is not None and self._settings.spreading_activation and query_kws:
-                try:
-                    related = neo.spread(
-                        query_kws,
-                        max_depth=1,
-                        min_weight=0.3,
-                        top_k=5,
-                    )
-                    if related:
-                        expansion = " ".join(ent for ent, _ in related)
-                        expanded_query = f"{query} {expansion}"
-                        r3 = _probe(expanded_query, pool_n)
-                except Exception:
-                    logger.warning("Spreading activation probe failed", exc_info=True)
-
-            # Merge: collect unique candidates across all probes,
-            # keeping the highest per-probe score as a composite signal.
-            seen: dict[str, RecallResult] = {}
-            for probe_results in [r1, r2, r3]:
-                for r in probe_results:
-                    mid = r.memory.id
-                    if mid not in seen or r.score > seen[mid].score:
-                        seen[mid] = r
-            recall_results = list(seen.values())
-
-            logger.debug(
-                "multi-probe merge: p1=%d p2=%d p3=%d unique=%d",
-                len(r1),
-                len(r2),
-                len(r3),
-                len(recall_results),
-            )
-
-            # Unified CE re-ranking: probes 2+3 ran CE against keyword
-            # or entity-expanded queries, producing scores that aren't
-            # comparable to probe 1's.  Re-score the entire merged pool
-            # with CE against the *original* query so every candidate
-            # has a calibrated relevance score.
-            if (
-                self._reranker is not None
-                and self._settings.neocortex_rerank
-                and len(recall_results) > 1
-            ):
-                passages = [r.memory.content for r in recall_results]
-                ce_scores = self._reranker.rerank(query, passages)
-                ce_min = min(ce_scores)
-                ce_max = max(ce_scores)
-                ce_range = ce_max - ce_min if ce_max > ce_min else 1.0
-                # Use existing merged scores as composite bi-encoder
-                # signal (preserves EC, perirhinal, temporal boosts).
-                # Lower alpha than per-probe blending: the bi component
-                # already contains per-probe CE, so full alpha would
-                # make the effective CE weight ~84%.  Using alpha/2
-                # keeps the re-calibration benefit while respecting
-                # per-probe scoring signals.
-                bi_scores = [r.score for r in recall_results]
-                bi_min = min(bi_scores)
-                bi_max = max(bi_scores)
-                bi_range = bi_max - bi_min if bi_max > bi_min else 1.0
-                merge_alpha = self._settings.neocortex_weight * 0.5
-                for r, ce_raw, bi_raw in zip(recall_results, ce_scores, bi_scores):
-                    ce_norm = (ce_raw - ce_min) / ce_range if ce_max > ce_min else 0.5
-                    bi_norm = (bi_raw - bi_min) / bi_range if bi_max > bi_min else 0.5
-                    r.score = merge_alpha * ce_norm + (1.0 - merge_alpha) * bi_norm
-
-            # Re-apply temporal boost after CE re-scoring so the time-
-            # cell signal survives the second normalization pass (same
-            # rationale as applying it after per-probe CE in
-            # _recall_single).
-            if reference_date is not None:
-                date_range = parse_temporal_reference(query, reference_date)
-                if date_range:
-                    t_start, t_end = date_range
-                    for r in recall_results:
-                        day = memory_day(r.memory.metadata.tags, r.memory.created_at)
-                        if t_start <= day <= t_end:
-                            r.score += self._settings.temporal_boost
-
-            recall_results.sort(key=lambda r: r.score, reverse=True)
+        if cfg.multiprobe:
+            results = self._multi_probe(query, probe, reference_date)
         else:
-            recall_results = _probe(query, n * 3)
+            results = probe(query)
 
-        # Session evidence aggregation: when multiple chunks from the
-        # same session appear in the candidate pool, the session has
-        # broader relevance and is more likely to be a true match.
-        # Boost the top chunk per session proportionally to the number
-        # of contributing chunks (logarithmic to avoid over-weighting).
-        agg_boost = self._settings.session_aggregation_boost
-        if agg_boost > 0 and len(recall_results) > 1:
-            session_chunks: dict[str, list[RecallResult]] = {}
-            for r in recall_results:
-                key = _session_key(r)
-                session_chunks.setdefault(key, []).append(r)
-            for chunks in session_chunks.values():
-                if len(chunks) > 1:
-                    chunks.sort(key=lambda r: r.score, reverse=True)
-                    bonus = math.log1p(len(chunks) - 1) * agg_boost
-                    chunks[0].score *= 1.0 + bonus
-            recall_results.sort(key=lambda r: r.score, reverse=True)
+        # Session evidence aggregation: several chunks of one memory among
+        # the candidates make that memory a likelier match.
+        if cfg.session_aggregation_boost > 0 and len(results) > 1:
+            boost_shared_evidence(results, cfg.session_aggregation_boost)
+            sort_by_score(results)
 
         # Spreading activation: boost results containing entities related
-        # to the query via the semantic network (Collins & Loftus 1975).
+        # to the query via the semantic network.
         neo = self._semantic_network
-        if neo is not None and self._settings.spreading_activation and recall_results:
+        if neo is not None and cfg.spreading_activation and results:
             query_kws = extract_keywords(query, top_n=5)
             if query_kws:
                 try:
-                    related = neo.spread(
-                        query_kws,
-                        max_depth=self._settings.spreading_max_depth,
-                        min_weight=0.3,
-                        top_k=self._settings.spreading_top_k,
-                    )
-                    if related:
-                        boost = self._settings.spreading_boost
-                        for r in recall_results:
-                            content_lower = r.memory.content.lower()
-                            for entity, act_score in related:
-                                if entity in content_lower:
-                                    r.score *= 1.0 + boost * min(act_score, 2.0)
-                        recall_results.sort(key=lambda r: r.score, reverse=True)
+                    if boost_related_entities(results, query_kws, neo, cfg):
+                        sort_by_score(results)
                 except Exception:
                     logger.warning("Spreading activation boost failed", exc_info=True)
 
-        # Final lateral inhibition: enforce session diversity on the
-        # merged pool.  Per-probe lateral_k was already applied, but
-        # merging can reunite chunks from the same session across probes.
-        lat_k = self._settings.lateral_k
-        if lat_k > 0:
-            scope_counts: dict[str, int] = {}
-            inhibited: list[RecallResult] = []
-            for r in recall_results:
-                key = _session_key(r)
-                count = scope_counts.get(key, 0)
-                if count < lat_k:
-                    inhibited.append(r)
-                    scope_counts[key] = count + 1
-            recall_results = inhibited
-
-        recall_results = recall_results[:n]
+        # Final lateral inhibition: each probe already limited chunks per
+        # memory, but merging can reunite chunks of one memory across probes.
+        results = limit_per_memory(results, cfg.lateral_k)[:n]
 
         # Update access tracking for recalled memories
-        self._bump_access([r.memory for r in recall_results])
+        self._bump_access([r.memory for r in results])
 
-        logger.debug("recall returning %d results", len(recall_results))
+        logger.debug("recall returning %d results", len(results))
 
-        return recall_results
+        return results
+
+    def _multi_probe(
+        self,
+        query: str,
+        probe: Callable[[str], list[RecallResult]],
+        reference_date: datetime | None,
+    ) -> list[RecallResult]:
+        """Run the query three ways and merge the candidates, best first.
+
+        Each probe runs the full single-query pipeline, cross-encoder
+        included.  The probes widen the candidate pool; the merged pool is
+        then scored once more against the original query, because the
+        cross-encoder scores of the keyword and expanded probes are not
+        comparable with the first probe's.  (Reciprocal-rank fusion would
+        flatten the score distribution and cost ranking precision.)
+        """
+        cfg = self._settings
+
+        # Probe 1: the query as asked.
+        r1 = probe(query)
+
+        # Probe 2: its keywords only.
+        query_kws = extract_keywords(query, top_n=8)
+        r2 = probe(" ".join(query_kws) if query_kws else query)
+
+        # Probe 3: the query plus entities the graph links to its keywords.
+        r3: list[RecallResult] = []
+        neo = self._semantic_network
+        if neo is not None and cfg.spreading_activation and query_kws:
+            try:
+                related = neo.spread(
+                    query_kws,
+                    max_depth=1,
+                    min_weight=0.3,
+                    top_k=5,
+                )
+                if related:
+                    expansion = " ".join(ent for ent, _ in related)
+                    r3 = probe(f"{query} {expansion}")
+            except Exception:
+                logger.warning("Spreading activation probe failed", exc_info=True)
+
+        # Merge: one entry per memory, keeping its highest score.
+        best: dict[str, RecallResult] = {}
+        for probe_results in (r1, r2, r3):
+            for r in probe_results:
+                mid = r.memory.id
+                if mid not in best or r.score > best[mid].score:
+                    best[mid] = r
+        results = list(best.values())
+
+        logger.debug(
+            "multi-probe merge: p1=%d p2=%d p3=%d unique=%d",
+            len(r1),
+            len(r2),
+            len(r3),
+            len(results),
+        )
+
+        # Half the usual reranker weight: the scores being blended already
+        # contain each probe's own cross-encoder pass, so the full weight
+        # would make the cross-encoder count for about 84%.
+        if self._reranker is not None and cfg.neocortex_rerank and len(results) > 1:
+            blend_with_reranker(
+                query, results, self._reranker, cfg.neocortex_weight * 0.5
+            )
+
+        # The blend rescaled every score, so the time-window boost each
+        # probe applied has to be applied again.
+        boost_time_window(query, results, reference_date, cfg.temporal_boost)
+
+        sort_by_score(results)
+        return results
 
     def _recall_single(
         self,
@@ -603,9 +540,10 @@ class Hippocampus:
         auto_filter: bool = True,
         reference_date: datetime | None = None,
     ) -> list[RecallResult]:
-        """Single-probe retrieval pipeline (steps 1-10 of recall)."""
+        """One probe: search, score, re-rank and thin out candidates for *query*."""
         if self._collection.count() == 0:
             return []
+        cfg = self._settings
 
         # PFC inhibitory gating — auto-infer filters from query
         auto_memory_type: str | None = None
@@ -617,32 +555,22 @@ class Hippocampus:
             if scope is None and qplan.scope_hint is not None:
                 auto_scope = qplan.scope_hint
 
-        n = min(
-            n_results or self._settings.default_n_results,
-            self._collection.count(),
-        )
+        n = min(n_results or cfg.default_n_results, self._collection.count())
         embedding = self._embedder.encode(query).tolist()
 
         # Entorhinal cortex — extract query context coordinates
         query_kws = extract_keywords(query, top_n=5)
 
         # Over-retrieve for re-ranking headroom (configurable factor)
-        n_retrieve = min(
-            n * self._settings.recall_over_factor,
-            self._collection.count(),
-        )
+        n_retrieve = min(n * cfg.recall_over_factor, self._collection.count())
 
         # Perirhinal cortex — wide gist search for session familiarity
-        summary_parent_scores: dict[str, float] = {}
+        gist_scores: dict[str, float] = {}
         if self._summaries.count() > 0:
-            gist_k = min(
-                self._settings.perirhinal_top_k,
-                self._summaries.count(),
-            )
-            summary_hits = self._summaries.search(embedding, n_results=gist_k)
-            summary_parent_scores = dict(summary_hits)
+            gist_k = min(cfg.perirhinal_top_k, self._summaries.count())
+            gist_scores = dict(self._summaries.search(embedding, n_results=gist_k))
 
-        # Base where clause from explicit parameters only
+        # Explicit filters only; the inferred ones get their own search.
         base_where = self._build_where(
             project=project,
             language=language,
@@ -650,13 +578,8 @@ class Hippocampus:
             memory_type=memory_type,
             agent_id=agent_id,
         )
-
-        # Dual-pathway retrieval: when auto-filters are active, run both
-        # filtered and unfiltered queries and merge the best results.
-        # This prevents auto-inferred filters from excluding
-        # high-relevance documents that don't match the predicted type.
-        has_auto = bool(auto_memory_type or auto_scope)
-        if has_auto:
+        auto_where: dict[str, Any] | None = None
+        if auto_memory_type or auto_scope:
             auto_where = self._build_where(
                 project=project,
                 language=language,
@@ -664,76 +587,118 @@ class Hippocampus:
                 memory_type=memory_type or auto_memory_type,
                 agent_id=agent_id,
             )
-            filtered = self._collection.query(
+
+        found = self._search(
+            query, embedding, n_retrieve, base_where, auto_where, reference_date
+        )
+        if (
+            found["documents"] is None
+            or found["metadatas"] is None
+            or found["distances"] is None
+        ):
+            return []
+
+        results = self._score_candidates(
+            query, query_kws, found, gist_scores, reference_date
+        )
+        sort_by_score(results)
+
+        if gist_scores:
+            self._inject_gist_results(gist_scores, base_where, embedding, results)
+
+        # Neocortex deliberative re-ranking: the cross-encoder reads each
+        # (query, passage) pair jointly.  It runs on the full candidate pool
+        # BEFORE lateral inhibition, so diversity is enforced on its ranking
+        # rather than removing candidates it might have promoted.
+        if self._reranker is not None and cfg.neocortex_rerank and results:
+            blend_with_reranker(query, results, self._reranker, cfg.neocortex_weight)
+            sort_by_score(results)
+
+        # Time-cell boost, after the blend so it survives the rescaling.
+        if boost_time_window(query, results, reference_date, cfg.temporal_boost):
+            sort_by_score(results)
+
+        return limit_per_memory(results, cfg.lateral_k)[:n]
+
+    def _search(
+        self,
+        query: str,
+        embedding: list[float],
+        n_retrieve: int,
+        base_where: dict[str, Any] | None,
+        auto_where: dict[str, Any] | None,
+        reference_date: datetime | None,
+    ) -> Any:
+        """Vector search for one probe: up to three searches, merged by distance.
+
+        - With the caller's filters.
+        - With the filters inferred from the query as well, when there are
+          any.  Both run so an inferred filter cannot exclude a relevant
+          memory that does not match the predicted type.
+        - Restricted to the period the query names, when it names one: the
+          right memory is much easier to find in that smaller haystack.
+        """
+
+        def search(where: dict[str, Any] | None) -> Any:
+            return self._collection.query(
                 query_embeddings=[embedding],
                 n_results=n_retrieve,
-                where=auto_where if auto_where else None,
-                include=["documents", "metadatas", "distances"],
-            )
-            unfiltered = self._collection.query(
-                query_embeddings=[embedding],
-                n_results=n_retrieve,
-                where=base_where if base_where else None,
-                include=["documents", "metadatas", "distances"],
-            )
-            results: Any = self._merge_results(filtered, unfiltered, n_retrieve)
-        else:
-            results = self._collection.query(
-                query_embeddings=[embedding],
-                n_results=n_retrieve,
-                where=base_where if base_where else None,
+                where=where if where else None,
                 include=["documents", "metadatas", "distances"],
             )
 
-        # Temporal dual-pathway: when a temporal reference is detected,
-        # run a second query constrained to sessions in the date range.
-        # This gives the correct session a chance to be found in a much
-        # smaller haystack — like hippocampal time cells narrowing the
-        # search to a specific temporal context.
+        if auto_where:
+            found: Any = self._merge_results(
+                search(auto_where), search(base_where), n_retrieve
+            )
+        else:
+            found = search(base_where)
+
         if reference_date is not None:
             date_range = parse_temporal_reference(query, reference_date)
             if date_range:
                 t_start, t_end = date_range
-                start_ord = t_start.toordinal()
-                end_ord = t_end.toordinal()
                 temporal_clauses: list[dict[str, Any]] = [
-                    {"session_date": {"$gte": start_ord}},
-                    {"session_date": {"$lte": end_ord}},
+                    {"session_date": {"$gte": t_start.toordinal()}},
+                    {"session_date": {"$lte": t_end.toordinal()}},
                 ]
                 if base_where:
                     temporal_clauses.append(base_where)
-                temporal_where: dict[str, Any] = {"$and": temporal_clauses}
                 try:
-                    temporal_results = self._collection.query(
-                        query_embeddings=[embedding],
-                        n_results=n_retrieve,
-                        where=temporal_where,
-                        include=["documents", "metadatas", "distances"],
-                    )
-                    results = self._merge_results(results, temporal_results, n_retrieve)
+                    in_period = search({"$and": temporal_clauses})
+                    found = self._merge_results(found, in_period, n_retrieve)
                 except Exception:
                     logger.warning("Temporal recall filter failed", exc_info=True)
+        return found
 
-        _docs = results["documents"]
-        _metas = results["metadatas"]
-        _dists = results["distances"]
+    def _score_candidates(
+        self,
+        query: str,
+        query_kws: list[str],
+        found: Any,
+        gist_scores: dict[str, float],
+        reference_date: datetime | None,
+    ) -> list[RecallResult]:
+        """Turn search hits into results: similarity times the context boosts.
 
-        if _docs is None or _metas is None or _dists is None:
-            return []
-
-        result_docs = _docs[0]
-        result_metas = _metas[0]
-        result_dists = _dists[0]
+        The boosts are multiplicative and independent of each other: shared
+        topic keywords, a speaker the query names, a matching gist of the
+        memory's session, and a gentle preference for recent memories.
+        """
+        cfg = self._settings
+        result_ids = found["ids"][0]
+        result_docs = found["documents"][0]
+        result_metas = found["metadatas"][0]
+        result_dists = found["distances"][0]
 
         # Reference ordinal for recency gradient (0 = disabled)
         ref_ordinal = reference_date.toordinal() if reference_date is not None else 0
 
-        recall_results: list[RecallResult] = []
         # Source monitoring: detect known speakers mentioned in the query.
         # Collect all unique speakers from retrieved chunks, then check
         # which ones the query references.
         query_speakers: list[str] = []
-        if self._settings.speaker_boost > 0:
+        if cfg.speaker_boost > 0:
             all_speakers: set[str] = set()
             for m in result_metas:
                 sp_raw = str(m.get("ec_speakers", ""))
@@ -746,10 +711,10 @@ class Hippocampus:
 
                 query_speakers = detect_query_speakers(query, sorted(all_speakers))
 
+        results: list[RecallResult] = []
         for i, doc in enumerate(result_docs):
             chroma_meta = dict(result_metas[i])
-            distance = result_dists[i]
-            score = 1.0 - distance  # cosine distance → similarity
+            score = 1.0 - result_dists[i]  # cosine distance → similarity
 
             # Entorhinal re-ranking: boost by topic keyword overlap
             if query_kws:
@@ -757,7 +722,7 @@ class Hippocampus:
                 mem_kws = mem_topics_raw.split(",") if mem_topics_raw else []
                 overlap = topic_overlap(query_kws, mem_kws)
                 if overlap > 0:
-                    score *= 1.0 + self._settings.entorhinal_boost * overlap
+                    score *= 1.0 + cfg.entorhinal_boost * overlap
 
             # Source monitoring boost: when the query mentions a speaker,
             # prefer chunks where that speaker is present (the "who"
@@ -770,25 +735,22 @@ class Hippocampus:
                     }
                     for qs in query_speakers:
                         if qs.lower() in mem_speakers:
-                            score *= 1.0 + self._settings.speaker_boost
+                            score *= 1.0 + cfg.speaker_boost
                             break
 
             # Perirhinal gist boost: session familiarity signal
-            if summary_parent_scores:
+            if gist_scores:
                 pid = str(chroma_meta.get("parent_id", ""))
-                mid = results["ids"][0][i]
-                s_score = summary_parent_scores.get(pid) or summary_parent_scores.get(
-                    mid, 0.0
-                )
+                s_score = gist_scores.get(pid) or gist_scores.get(result_ids[i], 0.0)
                 if s_score > 0:
-                    score *= 1.0 + self._settings.perirhinal_boost * s_score
+                    score *= 1.0 + cfg.perirhinal_boost * s_score
 
             # Soft recency gradient: gentle boost for newer memories.
             # Uses the session_date ordinal if available; this implements
             # the temporal context model's recency bias as a continuous
             # signal rather than a step function (time cells only fire
             # on explicit temporal queries).
-            half_life = self._settings.recency_half_life_days
+            half_life = cfg.recency_half_life_days
             if half_life > 0 and ref_ordinal > 0:
                 sess_ord = int(chroma_meta.get("session_date") or 0)
                 if sess_ord > 0:
@@ -798,111 +760,15 @@ class Hippocampus:
                     score *= 1.0 + 0.1 * r_boost
 
             memory = Memory(
-                id=results["ids"][0][i],
+                id=result_ids[i],
                 content=doc,
                 metadata=MemoryMetadata.from_chroma(chroma_meta),
                 access_count=int(chroma_meta.get("access_count") or 0),
                 created_at=datetime.fromisoformat(str(chroma_meta["created_at"])),
                 last_accessed=datetime.fromisoformat(str(chroma_meta["last_accessed"])),
             )
-            recall_results.append(RecallResult(memory=memory, score=score))
-
-        # Sort by re-ranked score (before CE, which re-sorts)
-        recall_results.sort(key=lambda r: r.score, reverse=True)
-
-        # Gist retrieval pathway: for each high-scoring gist session not
-        # already represented in the candidate pool, pull the best chunk
-        # from that session and inject it.  This mirrors perirhinal
-        # familiarity — recognising the gist of an episode can trigger
-        # retrieval of its constituent details.
-        #
-        # Batched: single $or query for all parent_ids, then single
-        # ids=[...] fallback for per-chunk gists. Avoids N serial lookups.
-        if summary_parent_scores:
-            existing_pids = {
-                str(r.memory.metadata.parent_id or r.memory.id) for r in recall_results
-            }
-            existing_ids = {r.memory.id for r in recall_results}
-
-            # Filter to pids not already represented
-            candidate_pids = {
-                pid
-                for pid in summary_parent_scores
-                if pid not in existing_pids and pid not in existing_ids
-            }
-
-            if candidate_pids:
-                self._inject_gist_results(
-                    candidate_pids,
-                    summary_parent_scores,
-                    existing_ids,
-                    base_where,
-                    embedding,
-                    recall_results,
-                )
-
-        # Neocortex deliberative re-ranking: cross-encoder evaluates
-        # each (query, passage) pair jointly via cross-attention on
-        # the full candidate pool BEFORE lateral inhibition.  Running
-        # CE first lets it score all candidates; diversity enforcement
-        # then operates on cross-attention-ranked results rather than
-        # suppressing candidates the CE might have promoted.
-        if (
-            self._reranker is not None
-            and self._settings.neocortex_rerank
-            and recall_results
-        ):
-            passages = [r.memory.content for r in recall_results]
-            ce_scores = self._reranker.rerank(query, passages)
-            # Normalise CE scores to [0, 1] for blending
-            ce_min = min(ce_scores)
-            ce_max = max(ce_scores)
-            ce_range = ce_max - ce_min if ce_max > ce_min else 1.0
-            # Normalise bi-encoder composite scores to [0, 1]
-            bi_scores = [r.score for r in recall_results]
-            bi_min = min(bi_scores)
-            bi_max = max(bi_scores)
-            bi_range = bi_max - bi_min if bi_max > bi_min else 1.0
-            alpha = self._settings.neocortex_weight
-            for r, ce_raw, bi_raw in zip(recall_results, ce_scores, bi_scores):
-                ce_norm = (ce_raw - ce_min) / ce_range if ce_max > ce_min else 0.5
-                bi_norm = (bi_raw - bi_min) / bi_range if bi_max > bi_min else 0.5
-                r.score = alpha * ce_norm + (1.0 - alpha) * bi_norm
-            recall_results.sort(key=lambda r: r.score, reverse=True)
-
-        # Time-cell boost: temporal context matching (additive).
-        # Applied AFTER CE blending so the temporal signal survives
-        # cross-encoder normalization — even when CE disagrees about
-        # relevance, the temporal match can override.
-        if reference_date is not None:
-            date_range = parse_temporal_reference(query, reference_date)
-            if date_range:
-                t_start, t_end = date_range
-                for r in recall_results:
-                    day = memory_day(r.memory.metadata.tags, r.memory.created_at)
-                    if t_start <= day <= t_end:
-                        r.score += self._settings.temporal_boost
-                recall_results.sort(key=lambda r: r.score, reverse=True)
-
-        # Lateral inhibition: enforce session diversity AFTER cross-encoder
-        # scoring.  This ensures the CE evaluates the full candidate pool;
-        # diversity constraints then prune the CE-ranked list so different
-        # sessions get representation in the final results.
-        # Grouped by stored memory (parent_id): at most lateral_k chunks
-        # of the same memory, so one long document cannot fill the results.
-        lat_k = self._settings.lateral_k
-        if lat_k > 0:
-            scope_counts: dict[str, int] = {}
-            inhibited: list[RecallResult] = []
-            for r in recall_results:
-                key = _session_key(r)
-                count = scope_counts.get(key, 0)
-                if count < lat_k:
-                    inhibited.append(r)
-                    scope_counts[key] = count + 1
-            recall_results = inhibited
-
-        return recall_results[:n]
+            results.append(RecallResult(memory=memory, score=score))
+        return results
 
     # ------------------------------------------------------------------
     # Forget
@@ -1046,18 +912,29 @@ class Hippocampus:
 
     def _inject_gist_results(
         self,
-        candidate_pids: set[str],
         gist_scores: dict[str, float],
-        existing_ids: set[str],
         base_where: dict[str, Any] | None,
         embedding: list[float],
         recall_results: list[RecallResult],
     ) -> None:
-        """Batch-fetch chunks for gist-matched sessions and inject best chunks.
+        """Add the best chunk of each gist-matched session that has no candidate yet.
 
-        Replaces the old N-serial-lookup loop with at most 2 ChromaDB calls:
-        one $or query by parent_id, one fallback ids=[...] for per-chunk gists.
+        Perirhinal familiarity: recognising the gist of an episode can
+        trigger retrieval of its details.  At most two ChromaDB calls: one
+        ``$or`` query by parent_id, one ``ids=[...]`` fallback for gists of
+        single chunks.
         """
+        existing_ids = {r.memory.id for r in recall_results}
+        existing_pids = {
+            str(r.memory.metadata.parent_id or r.memory.id) for r in recall_results
+        }
+        candidate_pids = {
+            pid
+            for pid in gist_scores
+            if pid not in existing_pids and pid not in existing_ids
+        }
+        if not candidate_pids:
+            return
         pid_list = list(candidate_pids)
         includes: list[str] = ["documents", "metadatas", "embeddings"]
 
