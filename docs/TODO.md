@@ -4,9 +4,9 @@ What is in progress, what comes next, and the backlog. Finished work is not list
 
 ## Where things stand (3 Dec 2026)
 
-- **Released:** 0.6.0, tagged on 3 Dec 2026 with everything up to #106. The tag starts the Publish workflow, which uploads to PyPI only after the full regression gate passes (about two hours); until then PyPI still serves 0.5.0.
-- **On `main`, not yet released:** nothing.
-- **Open branches:** `fix/reranker-noise` → `main`: see item 1.
+- **Released:** 0.6.0 (on PyPI, 3 Dec 2026).
+- **On `main`, not yet released:** the regression gate split over parallel jobs and moved to the release PR (#107); a cross-encoder with no preference no longer decides the ranking (#108). The next release is 0.6.1.
+- **Open branches:** `test/share-models-across-tests` → `main`: the unit suite runs in about 2 minutes instead of 8 (one compute thread per test process, and the two models are loaded once per process instead of once per store).
 
 ## Next up, in order
 
@@ -32,8 +32,6 @@ One branch and one PR into `main` per item.
 5. **`ci/hardening`** (each its own small PR).
    - PR-title check, so a mistyped or hidden-type title is caught before merge (the cause of the 0.5.0 changelog gap).
    - Test matrix for Python 3.11 / 3.12 / 3.13 (CI runs 3.13 only).
-   - Shorten the full regression gate (about two hours, and it runs after the release tag exists). Every LongMemEval question and LoCoMo conversation builds its own store, so they can be split across parallel CI jobs: each job runs a slice and uploads its results, and a last job scores them against the baseline. Six jobs should bring it to roughly 25 minutes with identical results. Running questions in parallel on one runner would gain little, because the models already use every core. Measure first how much of each question is spent embedding: `benchmarks/longmemeval/cache.py` can precompute those vectors, which may cut more than the split does. Agreed on 3 Dec 2026 as the next branch after the reranker fix, together with: run the full gate on the release PR, before the tag exists, so a release can no longer be tagged on GitHub and missing from PyPI; and look for the same kind of saving in the other CI checks.
-   - Speed up the unit suite (~7 min): most tests load the embedding model again; share one per session. Also stops tests reaching the Hugging Face Hub (intermittent failures under parallel runs).
    - Coverage floor; mypy in pre-commit; type-check `benchmarks/`; unclosed-SQLite `ResourceWarning`s.
    - Optional: a lowest-allowed-versions job.
 
