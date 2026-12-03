@@ -155,6 +155,10 @@ def _load_template() -> str:
 
 def serve_graph(args: argparse.Namespace, engine: MemoryEngine) -> None:
     """Build the app payload and start the local HTTP server."""
+    # The graph is derived from the memories; draw the current one, not
+    # whatever the last consolidation left behind.
+    if engine.cfg.consolidation_interval > 0:
+        engine.consolidate()
     graph_data = engine.neocortex.get_graph(
         min_weight=args.min_weight, limit_nodes=args.limit
     )

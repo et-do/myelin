@@ -42,15 +42,15 @@ def configure(cfg: MyelinSettings) -> None:
 
 @asynccontextmanager
 async def _lifespan(_: MCPServer) -> AsyncIterator[None]:
-    """Start model warm-up and decay timer; clean up on shutdown.
+    """Start the background start-up work and the decay timer; clean up on shutdown.
 
-    Warm-up runs on its own thread and is not awaited: a client that waits
-    tens of seconds for ``initialize`` gives up.  A tool call that arrives
-    first simply waits for the models itself.
+    Start-up work runs on its own thread and is not awaited: a client that
+    waits tens of seconds for ``initialize`` gives up.  A tool call that
+    arrives first simply waits for the models itself.
     """
     engine = _engine
     threading.Thread(
-        target=_warm_up_in_background, name="myelin-warm-up", daemon=True
+        target=_start_up_in_background, name="myelin-start-up", daemon=True
     ).start()
     engine.decay_timer.start()
     yield
@@ -60,12 +60,26 @@ async def _lifespan(_: MCPServer) -> AsyncIterator[None]:
 mcp = MCPServer("myelin", version=__version__, lifespan=_lifespan)
 
 
-def _warm_up_in_background() -> None:
-    """Thread target for the lifespan: a failed warm-up must not kill the server."""
+def _start_up_in_background() -> None:
+    """Thread target for the lifespan: load the models, then refresh the graph.
+
+    Neither failure may kill the server.
+
+    The entity graph is rebuilt here because the every-N-stores trigger
+    counts stores since the process started: a server that is restarted
+    before it reaches N never consolidated, and its graph stayed as old as
+    the last time someone ran ``consolidate`` by hand.
+    """
+    engine = _engine
     try:
-        _engine.warm_up()
+        engine.warm_up()
     except Exception:
         logger.exception("model warm-up failed; will retry on the first tool call")
+    if engine.cfg.consolidation_interval > 0:
+        try:
+            engine.consolidate()
+        except Exception:
+            logger.exception("start-up consolidation failed; the graph is unchanged")
 
 
 def shutdown() -> None:

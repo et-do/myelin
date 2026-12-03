@@ -261,7 +261,7 @@ All parameters use environment variables with a `MYELIN_` prefix. For common set
 | `hebbian_delta` | `0.1` | Co-access weight increment |
 | `hebbian_scale` | `0.1` | Logarithmic boost scale |
 | `thalamus_recency_limit` | `20` | Recency buffer size |
-| `consolidation_interval` | `50` | Rebuild the entity graph from all memories on every Nth store (0 = disabled). It runs inside that store call (about 0.04 s per 1,000 memories on a default install, more with the `ner` extra), and that store's response carries a `"consolidation"` summary |
+| `consolidation_interval` | `50` | Rebuild the entity graph from all memories when the server starts, before `myelin graph` draws, and on every Nth store of a session (0 = never automatically). It runs inside that store call (about 0.04 s per 1,000 memories on a default install, more with the `ner` extra), and that store's response carries a `"consolidation"` summary |
 | `log_level` | `INFO` | Logging verbosity (structured JSON to stderr) |
 | `agent_id` | *(empty)* | Default namespace for `store`/`recall` tool calls that pass no `agent_id` |
 
