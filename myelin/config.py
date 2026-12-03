@@ -75,6 +75,13 @@ class MyelinSettings(BaseSettings):
     cross_encoder_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
     neocortex_rerank: bool = True  # enable cross-encoder re-ranking
     neocortex_weight: float = 0.6  # blending weight (0=bi-encoder only, 1=CE only)
+    # The cross-encoder's scores for the candidates of one recall are rescaled
+    # to 0-1 before blending.  When the best and the worst differ by less than
+    # this many points of raw score, the model has no real preference among
+    # them, and the difference is divided by this value instead of being
+    # stretched to the full range.  0 = always stretch.  The default suits
+    # the default model, whose scores run from about -11 (unrelated) to +10.
+    neocortex_min_spread: float = 8.0
 
     # Storage cap — hard limit on total memories; 0 = disabled
     # When exceeded after a store, least-recently-used memories are evicted.
@@ -135,7 +142,7 @@ class MyelinSettings(BaseSettings):
             raise ValueError(msg)
         return v
 
-    @field_validator("decay_interval_hours")
+    @field_validator("decay_interval_hours", "neocortex_min_spread")
     @classmethod
     def _non_negative_float(cls, v: float) -> float:
         if v < 0:

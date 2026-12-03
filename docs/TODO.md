@@ -4,19 +4,22 @@ What is in progress, what comes next, and the backlog. Finished work is not list
 
 ## Where things stand (3 Dec 2026)
 
-- **Released:** 0.5.0 (on PyPI).
-- **On `main`, not yet released:** graph colours (#89), note markers (#97), consolidation rebuild (#98), local-day dating with schema v4 (#99), exact "yesterday" (#100), models load on first use (#101), one `MemoryEngine` behind the MCP server, CLI and dashboard (#102), the architecture document no longer describes a background worker (#103), recall split into named stages (#105).
-- **Release:** 0.6.0 is being held to batch more changes; the release PR stays open and updates itself. Its notes currently list two plan-only PRs (#95, #96) under Documentation; to drop them before releasing, add a `BEGIN_COMMIT_OVERRIDE` / `END_COMMIT_OVERRIDE` block with a `chore:` title to each merged PR's description.
-- **Open branches:** `feat/debug-recall-steps` → `main`: every ranking stage records what it did to a result's score, and `myelin debug-recall` prints that record. It no longer embeds the query and runs the cross-encoder a second time to guess at it. No score changes.
+- **Released:** 0.6.0, tagged on 3 Dec 2026 with everything up to #106. The tag starts the Publish workflow, which uploads to PyPI only after the full regression gate passes (about two hours); until then PyPI still serves 0.5.0.
+- **On `main`, not yet released:** nothing.
+- **Open branches:** `fix/reranker-noise` → `main`: see item 1.
 
 ## Next up, in order
 
 One branch and one PR into `main` per item.
 
-1. **Reranker vs short memories — investigated, no change made; needs a structural fix.** The production scenario scores 60% top-1 / 80% top-5 on paraphrased questions; every other behaviour is 100%.
-   - Cause: in three of the four misses the embedding search ranks the right memory first and the cross-encoder (60% of the final score) demotes it, often in favour of chunks from a long document. Ablating every other ranking stage changes nothing. The fourth miss ("someone hammers the sign-in form" vs "five attempts per minute") is missed by both models and stays a known miss.
-   - Lowering the weight is not the fix. At 0.3 the scenario improves (top-1 89.2% → 91.9%, top-5 94.6% → 97.3%) but the gate fails: LongMemEval R@1 91.7% → 83.3%, LoCoMo R@10 95.5% → 91.7%. Below 0.3 the scenario's "several results from one scope" case also breaks. The default stays at 0.6.
-   - Ideas to test, each against the full gate: do not let the reranker demote a clear embedding-search winner (large margin over the runner-up); score a long document's chunks against the reranker separately from short notes; a reranker trained on short passages. Each score contribution can now be seen with `myelin debug-recall`.
+1. **Paraphrased questions about short notes.** The production scenario scores 70% top-1 / 90% top-5 on them (60% / 80% before `fix/reranker-noise`); every other behaviour is 100%.
+   - Fixed on `fix/reranker-noise`: when the cross-encoder scores every candidate as unrelated, its scores differ only by noise, and recall used to stretch that noise to the full 0-1 range and give it 60% of the final score. With `neocortex_min_spread` (default 8) a spread smaller than that is no longer stretched. The guard acts on half of the scenario's recalls but on 1 of 24 LongMemEval and 43 of 327 LoCoMo recalls, and the gate's LongMemEval and LoCoMo scores are unchanged.
+   - Three questions still miss:
+     - "how do I undo a bad production release": the right memory is now second (was sixth). The embedding search has it first by a small margin, and a one-point difference in cross-encoder score still tips it. It would take a guard near 16, which touches about 60% of the benchmark recalls; untested.
+     - "who has to approve a pull request": the cross-encoder really does prefer the wrong memory (-0.4 against -9.3). That is not noise; only a different reranker model would change it.
+     - "what happens when someone hammers the sign-in form": neither model connects it with "five attempts per minute". Known miss.
+   - Lowering the cross-encoder's weight across the board is not the fix: at 0.3 the gate fails (LongMemEval R@1 91.7% → 83.3%, LoCoMo R@10 95.5% → 91.7%).
+   - Left to try, each against the full gate: larger guard values; a reranker trained on short passages.
 2. **Entity graph follow-ups.** Two-letter acronyms are noisy (`VS` from "VS Code"), and multi-word product names are not recognised without the `ner` extra.
 3. **Recall internals.**
    - Done: the engine class (#102), recall split into named stages (#105), and the per-stage score record on `feat/debug-recall-steps`.
@@ -29,6 +32,7 @@ One branch and one PR into `main` per item.
 5. **`ci/hardening`** (each its own small PR).
    - PR-title check, so a mistyped or hidden-type title is caught before merge (the cause of the 0.5.0 changelog gap).
    - Test matrix for Python 3.11 / 3.12 / 3.13 (CI runs 3.13 only).
+   - Shorten the full regression gate (about two hours, and it runs after the release tag exists). Every LongMemEval question and LoCoMo conversation builds its own store, so they can be split across parallel CI jobs: each job runs a slice and uploads its results, and a last job scores them against the baseline. Six jobs should bring it to roughly 25 minutes with identical results. Running questions in parallel on one runner would gain little, because the models already use every core. Measure first how much of each question is spent embedding: `benchmarks/longmemeval/cache.py` can precompute those vectors, which may cut more than the split does. Agreed on 3 Dec 2026 as the next branch after the reranker fix, together with: run the full gate on the release PR, before the tag exists, so a release can no longer be tagged on GitHub and missing from PyPI; and look for the same kind of saving in the other CI checks.
    - Speed up the unit suite (~7 min): most tests load the embedding model again; share one per session. Also stops tests reaching the Hugging Face Hub (intermittent failures under parallel runs).
    - Coverage floor; mypy in pre-commit; type-check `benchmarks/`; unclosed-SQLite `ResourceWarning`s.
    - Optional: a lowest-allowed-versions job.
@@ -116,7 +120,8 @@ There is no worker today: an unused `BackgroundWorker` class was removed in Dece
 ### Data management
 - [ ] Export/import round-trip fidelity — `myelin import` re-stores content, so access counts, timestamps, pins and the entity graph are lost (project, scope, type, tags and `agent_id` survive)
 - [ ] `myelin export` writes each record's keys in whatever order ChromaDB returns them, which changes between runs; sort them so two exports of the same data are byte-identical
-- [ ] Point-in-time backup (ChromaDB snapshot + SQLite `.backup()`)
+- [ ] `myelin backup <dest>`: one command for the README's "back up first" step, which today means stopping every client and copying the folder by hand. SQLite `.backup()` gives a consistent copy of the three stores; ChromaDB's files have to be copied while nothing writes to them.
+- Decided (Dec 2026): no automatic backup and no yes/no prompt when upgrading. Installing a new version runs none of our code; the first thing to open the data afterwards is usually an editor's MCP server, which has no terminal to ask on; and migrations are additive, idempotent and change metadata only, so an interrupted one is simply run again. Revisit when a migration first has to rewrite or delete stored values, or a ChromaDB major changes its on-disk format: that step should then take its own snapshot before it runs.
 - [ ] Memory versioning — keep history when a preference is overwritten
 
 ### Benchmark parity (benchmark ↔ production code paths)

@@ -104,6 +104,47 @@ class TestBlendWithReranker:
         assert [r.score for r in results] == pytest.approx([0.5, 0.5])
 
 
+class TestRerankerWithoutAnOpinion:
+    """When the cross-encoder finds no candidate relevant, its scores differ
+    only by noise.  That noise must not outvote the score the candidates
+    already had."""
+
+    def _candidates(self) -> tuple[RecallResult, RecallResult, _FixedReranker]:
+        right = _result("the memory the embedding search put first", 0.9)
+        other = _result("an unrelated memory", 0.5)
+        # Both far below anything the model calls relevant; 0.4 apart.
+        return right, other, _FixedReranker([-11.4, -11.0])
+
+    def test_noise_is_stretched_to_the_full_range_without_the_guard(self) -> None:
+        right, other, reranker = self._candidates()
+        blend_with_reranker("q", [right, other], reranker, alpha=0.6)  # type: ignore[arg-type]
+        assert other.score > right.score
+
+    def test_a_spread_below_the_minimum_keeps_the_previous_order(self) -> None:
+        right, other, reranker = self._candidates()
+        blend_with_reranker(
+            "q",
+            [right, other],
+            reranker,  # type: ignore[arg-type]
+            alpha=0.6,
+            min_spread=4.0,
+        )
+        assert right.score > other.score
+        # The cross-encoder still counts, in proportion to its spread: 0.4 / 4.
+        assert other.score == pytest.approx(0.6 * 0.1)
+        assert right.score == pytest.approx(0.4)
+
+    def test_a_real_preference_is_blended_as_before(self) -> None:
+        with_guard = [_result("first", 0.8), _result("second", 0.4)]
+        without = [_result("first", 0.8), _result("second", 0.4)]
+        scores = [-8.0, 4.0]  # 12 points apart: a clear preference
+        blend_with_reranker(
+            "q", with_guard, _FixedReranker(scores), 0.6, min_spread=4.0
+        )  # type: ignore[arg-type]
+        blend_with_reranker("q", without, _FixedReranker(scores), 0.6)  # type: ignore[arg-type]
+        assert [r.score for r in with_guard] == [r.score for r in without]
+
+
 class TestBoostTimeWindow:
     def test_boosts_memories_dated_inside_the_named_period(self) -> None:
         now = datetime(2026, 12, 2, 15, 0)
