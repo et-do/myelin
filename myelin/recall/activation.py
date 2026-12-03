@@ -98,6 +98,7 @@ class HebbianTracker:
                 total_weight += weights.get((a, b), 0.0)
             if total_weight > 0:
                 result.score *= 1.0 + scale * math.log1p(total_weight)
+                result.note("co_access", total_weight)
 
         return sorted(results, key=lambda r: r.score, reverse=True)
 

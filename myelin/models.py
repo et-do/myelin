@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 from uuid import uuid4
 
 from pydantic import BaseModel, Field
@@ -88,8 +88,22 @@ class Memory(BaseModel):
     replaced_id: str | None = Field(default=None, exclude=True)
 
 
+class ScoreStep(NamedTuple):
+    """What one ranking stage did to a result."""
+
+    stage: str
+    score: float  # the result's score after the stage
+    signal: float | None = None  # what the stage measured, when that is a number
+
+
 class RecallResult(BaseModel):
     """A memory returned from recall, ranked by relevance."""
 
     memory: Memory
     score: float
+    # How the score came about, stage by stage.  Shown by ``debug-recall``.
+    steps: list[ScoreStep] = Field(default_factory=list)
+
+    def note(self, stage: str, signal: float | None = None) -> None:
+        """Record that *stage* has just set the current score."""
+        self.steps.append(ScoreStep(stage, self.score, signal))

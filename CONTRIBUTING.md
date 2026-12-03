@@ -94,6 +94,22 @@ PRs are squash-merged, and release-please reads only the squash commit's **title
 
 - Before merging a Release PR, read its changelog against `git log <last tag>..main`. If something is missing, fix the source PR's description (the override block works after merge too) and let release-please regenerate — do not merge and patch afterwards.
 
+#### Stacked branches
+
+When branch B is built on branch A and A is squash-merged first, B then conflicts with `main` wherever B changed lines that A also changed: `main` holds A's work as one new commit, while B still carries A's original commits, so Git sees two different edits of the same lines. Files only one of them touched merge cleanly.
+
+- **Replay B onto `main`** — no conflicts as long as B was built on A's final commit:
+
+  ```bash
+  git fetch origin
+  git rebase --onto origin/main <last commit of A> B
+  git push --force-with-lease
+  ```
+
+- **Or resolve in the PR by keeping B's side of every conflict.** That is correct under two conditions: B was branched from A's final state (A got no commits afterwards), and nothing else has changed those lines on `main` since. If either fails, keeping B's side silently drops the other change. Mind the labels: when `main` is merged into B, "current" is B; during a rebase it is the other way round.
+
+To keep such conflicts rare, only the top branch of a stack edits `docs/TODO.md`.
+
 Examples:
 ```
 feat: add TTL-based memory expiration

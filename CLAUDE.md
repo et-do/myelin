@@ -50,7 +50,9 @@ release-please builds the changelog from squash-commit **titles** only.
   `CONTRIBUTING.md` alone are `chore:`.
 - Stacked branches: prefer merging bottom-up into `main` one PR at a time
   (replay the next branch onto `main` after each squash:
-  `git rebase --onto main <old-base> <branch>`). If a stack is merged down
+  `git rebase --onto main <old-base> <branch>`). Lines that two branches of
+  a stack both edit conflict after the squash, so in a stack only the top
+  branch updates `docs/TODO.md`. If a stack is merged down
   into one PR instead, that PR's description must carry a
   `BEGIN_COMMIT_OVERRIDE … END_COMMIT_OVERRIDE` block listing every
   `feat:`/`fix:` in it (see CONTRIBUTING.md).

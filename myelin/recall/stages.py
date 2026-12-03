@@ -44,8 +44,11 @@ def blend_with_reranker(
     results: list[RecallResult],
     reranker: Neocortex,
     alpha: float,
+    stage: str = "reranker",
 ) -> None:
     """Replace each score with a blend of the cross-encoder's and its own.
+
+    The step it records carries the cross-encoder's raw score as its signal.
 
     Both are scaled to the range 0 to 1 over this candidate list first, so the result is
     ``alpha * cross-encoder + (1 - alpha) * previous score``.
@@ -62,6 +65,7 @@ def blend_with_reranker(
         ce_norm = (ce_raw - ce_min) / ce_range if ce_max > ce_min else 0.5
         bi_norm = (bi_raw - bi_min) / bi_range if bi_max > bi_min else 0.5
         r.score = alpha * ce_norm + (1.0 - alpha) * bi_norm
+        r.note(stage, ce_raw)
 
 
 def boost_time_window(
@@ -85,6 +89,7 @@ def boost_time_window(
     for r in results:
         if start <= memory_day(r.memory.metadata.tags, r.memory.created_at) <= end:
             r.score += boost
+            r.note("time_window")
     return True
 
 
@@ -120,6 +125,7 @@ def boost_shared_evidence(results: list[RecallResult], boost: float) -> None:
         if len(chunks) > 1:
             sort_by_score(chunks)
             chunks[0].score *= 1.0 + math.log1p(len(chunks) - 1) * boost
+            chunks[0].note("shared_evidence", float(len(chunks)))
 
 
 def boost_related_entities(
@@ -142,8 +148,11 @@ def boost_related_entities(
     if not related:
         return False
     for r in results:
+        before = r.score
         content_lower = r.memory.content.lower()
         for entity, activation in related:
             if entity in content_lower:
                 r.score *= 1.0 + cfg.spreading_boost * min(activation, 2.0)
+        if r.score != before:
+            r.note("related_entities")
     return True

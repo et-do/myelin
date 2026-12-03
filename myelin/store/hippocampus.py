@@ -20,7 +20,7 @@ import chromadb
 
 from ..config import MyelinSettings, settings
 from ..log import suppress_noisy_loggers
-from ..models import Memory, MemoryMetadata, RecallResult
+from ..models import Memory, MemoryMetadata, RecallResult, ScoreStep
 from ..recall.query_planner import plan as plan_query
 from ..recall.reranker import Neocortex
 from ..recall.stages import (
@@ -497,12 +497,16 @@ class Hippocampus:
 
         # Merge: one entry per memory, keeping its highest score.
         best: dict[str, RecallResult] = {}
-        for probe_results in (r1, r2, r3):
+        found_by: dict[str, str] = {}
+        for name, probe_results in (("query", r1), ("keywords", r2), ("expanded", r3)):
             for r in probe_results:
                 mid = r.memory.id
                 if mid not in best or r.score > best[mid].score:
                     best[mid] = r
+                    found_by[mid] = name
         results = list(best.values())
+        for r in results:
+            r.note(f"probe_{found_by[r.memory.id]}")
 
         logger.debug(
             "multi-probe merge: p1=%d p2=%d p3=%d unique=%d",
@@ -517,7 +521,11 @@ class Hippocampus:
         # would make the cross-encoder count for about 84%.
         if self._reranker is not None and cfg.neocortex_rerank and len(results) > 1:
             blend_with_reranker(
-                query, results, self._reranker, cfg.neocortex_weight * 0.5
+                query,
+                results,
+                self._reranker,
+                cfg.neocortex_weight * 0.5,
+                stage="merged_reranker",
             )
 
         # The blend rescaled every score, so the time-window boost each
@@ -715,6 +723,7 @@ class Hippocampus:
         for i, doc in enumerate(result_docs):
             chroma_meta = dict(result_metas[i])
             score = 1.0 - result_dists[i]  # cosine distance → similarity
+            steps = [ScoreStep("similarity", score)]
 
             # Entorhinal re-ranking: boost by topic keyword overlap
             if query_kws:
@@ -723,6 +732,7 @@ class Hippocampus:
                 overlap = topic_overlap(query_kws, mem_kws)
                 if overlap > 0:
                     score *= 1.0 + cfg.entorhinal_boost * overlap
+                    steps.append(ScoreStep("topic_overlap", score, overlap))
 
             # Source monitoring boost: when the query mentions a speaker,
             # prefer chunks where that speaker is present (the "who"
@@ -736,6 +746,7 @@ class Hippocampus:
                     for qs in query_speakers:
                         if qs.lower() in mem_speakers:
                             score *= 1.0 + cfg.speaker_boost
+                            steps.append(ScoreStep("speaker", score))
                             break
 
             # Perirhinal gist boost: session familiarity signal
@@ -744,6 +755,7 @@ class Hippocampus:
                 s_score = gist_scores.get(pid) or gist_scores.get(result_ids[i], 0.0)
                 if s_score > 0:
                     score *= 1.0 + cfg.perirhinal_boost * s_score
+                    steps.append(ScoreStep("gist", score, s_score))
 
             # Soft recency gradient: gentle boost for newer memories.
             # Uses the session_date ordinal if available; this implements
@@ -758,6 +770,7 @@ class Hippocampus:
                     # Apply as gentle multiplicative factor: max ~10% boost
                     # for very recent memories tapering to ~0% for old ones
                     score *= 1.0 + 0.1 * r_boost
+                    steps.append(ScoreStep("recency", score, r_boost))
 
             memory = Memory(
                 id=result_ids[i],
@@ -767,7 +780,7 @@ class Hippocampus:
                 created_at=datetime.fromisoformat(str(chroma_meta["created_at"])),
                 last_accessed=datetime.fromisoformat(str(chroma_meta["last_accessed"])),
             )
-            results.append(RecallResult(memory=memory, score=score))
+            results.append(RecallResult(memory=memory, score=score, steps=steps))
         return results
 
     # ------------------------------------------------------------------
@@ -1069,8 +1082,13 @@ class Hippocampus:
                     str(chroma_meta["last_accessed"]),
                 ),
             )
+            score = best_sim * (1.0 + g_score)
             recall_results.append(
-                RecallResult(memory=mem, score=best_sim * (1.0 + g_score)),
+                RecallResult(
+                    memory=mem,
+                    score=score,
+                    steps=[ScoreStep("gist_injection", score, g_score)],
+                ),
             )
 
     @staticmethod
