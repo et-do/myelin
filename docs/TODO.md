@@ -5,8 +5,8 @@ What is in progress, what comes next, and the backlog. Finished work is not list
 ## Where things stand (3 Dec 2026)
 
 - **Released:** 0.6.0 (on PyPI, 3 Dec 2026).
-- **On `main`, not yet released:** the regression gate split over parallel jobs and moved to the release PR (#107); a cross-encoder with no preference no longer decides the ranking (#108). The next release is 0.6.1.
-- **Open branches:** `test/share-models-across-tests` → `main`: the unit suite runs in about 2 minutes instead of 8 (one compute thread per test process, and the two models are loaded once per process instead of once per store).
+- **On `main`, not yet released:** the regression gate split over parallel jobs and moved to the release PR (#107); a cross-encoder with no preference no longer decides the ranking (#108); the unit suite in 2 minutes instead of 8 (#110). The release PR for 0.6.1 is open; its first full-gate run in six jobs passed.
+- **Open branches:** `ci/pr-title-check` → `main`: a required check that the PR title is a conventional commit release-please can read.
 
 ## Next up, in order
 
@@ -30,7 +30,6 @@ One branch and one PR into `main` per item.
    - Fill `source` from the MCP handshake's client name when the caller passes none.
    - `myelin reassign --source <client> | --from-agent <id> --to-agent <id>`: metadata-only move between namespaces.
 5. **`ci/hardening`** (each its own small PR).
-   - PR-title check, so a mistyped or hidden-type title is caught before merge (the cause of the 0.5.0 changelog gap).
    - Test matrix for Python 3.11 / 3.12 / 3.13 (CI runs 3.13 only).
    - Coverage floor; mypy in pre-commit; type-check `benchmarks/`; unclosed-SQLite `ResourceWarning`s.
    - Optional: a lowest-allowed-versions job.
@@ -48,7 +47,7 @@ One branch and one PR into `main` per item.
 - **Dependabot.** Check the weekly grouped PRs are not too noisy; split the group if a failure is hard to trace.
 - **Schema versioning covers the memory collection only.** When a SQLite store (Hebbian, pins, entity graph) or the gist collection first needs a layout change, version it with `PRAGMA user_version` from the same `migrate()` entry point.
 - **`myelin/ui/graph.html` has no browser test.** Its JavaScript is only checked at string level.
-- **The split regression gate is new in CI (Dec 2026).** Checked before merging: three slices run one after another locally give exactly the baseline scores, the unit suite passes with the Hugging Face Hub switched off, and the workflows pass `actionlint`. The workflows themselves only run for real on GitHub, so watch the first runs: a PR that touches `myelin/` should show three "Shard" jobs and a "Regression gate" job; the Release PR should show "Release gate" running the full set in six jobs; on every other PR "Release gate" should be skipped without blocking the merge. The ruleset change in `.github/main-protection.json` takes effect when it reaches `main`.
+- **The split regression gate (Dec 2026).** The full set passed on the 0.6.1 release PR in six jobs. On that PR the smaller gate shows three skipped rows, one of them labelled with a raw `${{ matrix.shard }}` expression: expected, it steps aside for the full set and is skipped before its numbering exists. Still to see once: the smaller gate's three jobs on an ordinary PR that touches `myelin/`, and how long each shard takes (to tune the number of jobs).
 
 ## Benchmarks and evaluation
 
