@@ -33,16 +33,16 @@ We use a trunk-based workflow. All work goes through PRs into `main`.
 
 Branch names follow the same type prefixes as conventional commits. Pick the prefix that matches what will land on `main`:
 
-| Branch prefix | Use when | Triggers release? |
-|---------------|----------|-------------------|
-| `feat/description` | Adding new functionality | yes — minor bump |
-| `fix/description` | Fixing a bug in shipped code | yes — patch bump |
-| `ci/description` | CI/CD workflow changes | no |
-| `chore/description` | Maintenance, deps, tooling | no |
-| `docs/description` | Documentation only | no |
-| `refactor/description` | Code restructuring, no behaviour change | no |
-| `test/description` | Adding or updating tests | no |
-| `perf/description` | Performance improvement | no |
+| Branch prefix | Use when |
+|---------------|----------|
+| `feat/description` | Adding new functionality |
+| `fix/description` | Fixing a bug in shipped code |
+| `perf/description` | Performance improvement |
+| `refactor/description` | Code restructuring, no behaviour change |
+| `docs/description` | Documentation that users read |
+| `ci/description` | CI/CD workflow changes |
+| `chore/description` | Maintenance, tooling, the plan and contributor docs |
+| `test/description` | Adding or updating tests |
 
 > The branch name itself has no effect on tooling — only the squash commit message matters. Consistent naming is purely for human readability.
 
@@ -56,30 +56,32 @@ We use [Conventional Commits](https://www.conventionalcommits.org/) to drive aut
 [optional body]
 ```
 
-| Type | When to use | Triggers release? | Version bump |
-|------|-------------|-------------------|--------------|
-| `feat:` | New user-facing feature | **yes** | minor (`0.1.0 → 0.2.0`) |
-| `fix:` | Bug fix in shipped code | **yes** | patch (`0.1.0 → 0.1.1`) |
-| `feat!:` or `fix!:` | Breaking change | **yes** | major (`0.1.0 → 1.0.0`) |
-| `perf:` | Performance improvement | no (hidden in changelog) | — |
-| `deps:` | Dependency updates | no (hidden in changelog) | — |
-| `revert:` | Reverting a commit | no (hidden in changelog) | — |
-| `docs:` | Documentation only | no (hidden in changelog) | — |
-| `chore:` | Maintenance, tooling | no | — |
+| Type | When to use | In the release notes? | Version bump |
+|------|-------------|-----------------------|--------------|
+| `feat:` | New user-facing feature | **yes** — Features | minor (`0.5.0 → 0.6.0`) |
+| `fix:` | Bug fix in shipped code | **yes** — Bug Fixes | patch (`0.5.0 → 0.5.1`) |
+| `feat!:` or `fix!:` | Breaking change | **yes** — Breaking Changes | minor while the version is 0.x, major from 1.0 |
+| `perf:` | Performance improvement | **yes** — Performance Improvements | patch |
+| `refactor:` | Code restructuring, no behaviour change | **yes** — Code Refactoring | patch |
+| `docs:` | Documentation that users read (README, `docs/architecture.md`) | **yes** — Documentation | patch |
+| `deps:` | Dependency change worth announcing | **yes** — Dependencies | patch |
+| `revert:` | Reverting a commit | **yes** — Reverts | patch |
+| `chore:` | Maintenance, tooling, `docs/TODO.md`, `CLAUDE.md`, this file | no | — |
 | `ci:` | CI/CD changes | no | — |
-| `refactor:` | Code restructuring, no behaviour change | no | — |
 | `test:` | Adding or updating tests | no | — |
 | `build:` | Build system changes | no | — |
 | `style:` | Formatting, whitespace | no | — |
 
-Only `feat:`, `fix:`, and breaking changes (`!`) trigger a release and version bump. All other types (including `docs:`, `perf:`, `deps:`, `revert:`) appear hidden in the CHANGELOG but do **not** publish to PyPI. `chore`, `ci`, `refactor`, `test`, `build`, and `style` are never shown and never trigger a release.
+Every type marked **yes** is listed in the release notes, and one such commit on `main` is enough for release-please to open a Release PR (0.2.3 was a single `docs:` commit). The other five never appear and never cause a release. The list is defined in `release-please-config.json` (`changelog-sections`); Dependabot's grouped updates use `chore(deps)` and stay out of it.
+
+Release notes are for people who install Myelin. Use `docs:` only for documentation they read; a change to the plan, the working rules or this guide is `chore:`.
 
 #### One PR into `main` = one changelog entry
 
 PRs are squash-merged, and release-please reads only the squash commit's **title** (the PR title). Everything else in the PR is invisible to the changelog. So:
 
 - Each user-visible change gets its own PR into `main`, titled with its own `feat:` / `fix:`.
-- Never fold a `feat:` or `fix:` into a PR whose title is `chore:`, `ci:`, `docs:`, `test:` or `refactor:` — those types are hidden, and the change disappears from the release notes. (This is how 0.3.0 and 0.5.0 each lost entries.)
+- Never fold a `feat:` or `fix:` into a PR whose title has another type — only the title reaches the release notes, so the feature or fix disappears from them. (This is how 0.3.0 and 0.5.0 each lost entries.)
 - If stacked branches are merged down into one PR anyway, give that PR the most significant type as its title and list the rest in the PR description so release-please picks them up:
 
   ```

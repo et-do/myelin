@@ -41,8 +41,13 @@ uv run python -m benchmarks.regression.run            # full recall gate, ~45 mi
 release-please builds the changelog from squash-commit **titles** only.
 
 - Each user-visible change is its own PR into `main` with its own `feat:` /
-  `fix:` title. Never put a `feat:`/`fix:` inside a PR titled `chore:`, `ci:`,
-  `docs:`, `test:` or `refactor:` — it vanishes from the release notes.
+  `fix:` title. Never put a `feat:`/`fix:` inside a PR titled with another
+  type — only the title reaches the release notes.
+- `feat`, `fix`, `perf`, `refactor`, `docs`, `deps` and `revert` titles are
+  listed in the release notes, and any one of them makes a release pending.
+  `chore`, `ci`, `test`, `build` and `style` are not listed. So `docs:` is for
+  documentation users read; changes to `docs/TODO.md`, `CLAUDE.md` or
+  `CONTRIBUTING.md` alone are `chore:`.
 - Stacked branches: prefer merging bottom-up into `main` one PR at a time
   (replay the next branch onto `main` after each squash:
   `git rebase --onto main <old-base> <branch>`). If a stack is merged down
@@ -55,8 +60,9 @@ release-please builds the changelog from squash-commit **titles** only.
   says what changed and what the user must do. The changelog is the only
   place for per-release notes; the README "Upgrading" section stays
   version-independent (how to upgrade, back up, and what migrations are).
-- Release fixes for the current version promptly; batch features and
-  dependency majors into the next minor.
+- The maintainer decides when to release and batches several changes into
+  one release. Do not propose a release after each merge; raise it only for
+  a fix that existing installs need urgently (data loss, a broken install).
 
 ## Data and upgrades
 
