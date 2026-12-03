@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.6.0](https://github.com/et-do/myelin/compare/v0.5.0...v0.6.0) (2026-12-03)
+
+
+### Features
+
+* date memories by the local day instead of the UTC day ([#99](https://github.com/et-do/myelin/issues/99)) ([0fb75c6](https://github.com/et-do/myelin/commit/0fb75c6d57b1bb549f260bbe1b2d8e0444dbf136))
+* debug-recall shows what each ranking stage did to a score ([#106](https://github.com/et-do/myelin/issues/106)) ([20ea1ae](https://github.com/et-do/myelin/commit/20ea1aefef825e0cdfeaa59044ca1d13dbeba50b))
+
+
+### Bug Fixes
+
+* "yesterday" means the previous day, not a three-day window ([#100](https://github.com/et-do/myelin/issues/100)) ([6f3123f](https://github.com/et-do/myelin/commit/6f3123ff659a1f772b715db7ca94256cc473ca00))
+* colour graph nodes by the entity types that are actually stored ([#89](https://github.com/et-do/myelin/issues/89)) ([b48c303](https://github.com/et-do/myelin/commit/b48c3037b0e214b9457bee3b272249c7f1ea462b))
+* consolidation rebuilds the entity graph instead of adding to it ([#98](https://github.com/et-do/myelin/issues/98)) ([857c9c1](https://github.com/et-do/myelin/commit/857c9c15993d00003490ac50b115a24ad2beb306))
+* stop note markers such as TODO and README becoming graph entities ([#97](https://github.com/et-do/myelin/issues/97)) ([6f5a893](https://github.com/et-do/myelin/commit/6f5a893301eadac557045ab7cbd02d2b22ddada4))
+
+
+### Performance Improvements
+
+* load the models on first use, not when the store is opened ([#101](https://github.com/et-do/myelin/issues/101)) ([7ba5e81](https://github.com/et-do/myelin/commit/7ba5e81531927695b0fe49b08a513f8b0aa2e467))
+
+
+### Documentation
+
+* point contributors to CONTRIBUTING.md from the README ([#94](https://github.com/et-do/myelin/issues/94)) ([d1ccd23](https://github.com/et-do/myelin/commit/d1ccd23a8d48edd4e2b2204e1299517ee9d4d9d6))
+* record the reranker investigation result in the TODO ([#96](https://github.com/et-do/myelin/issues/96)) ([0ebd039](https://github.com/et-do/myelin/commit/0ebd039cc6035d069cc73f4700b6de36947b0482))
+* restructure README upgrading guide, keep per-release notes in the changelog ([#91](https://github.com/et-do/myelin/issues/91)) ([9b5bf3d](https://github.com/et-do/myelin/commit/9b5bf3d3493d7bff9892122d1be67dfb65a4e895))
+* rewrite TODO as current plan and backlog ([#95](https://github.com/et-do/myelin/issues/95)) ([fc934c8](https://github.com/et-do/myelin/commit/fc934c83fe6d9b6f491ea4a610d12471163f9f83))
+* stop documenting a background worker that does not exist ([#103](https://github.com/et-do/myelin/issues/103)) ([654769d](https://github.com/et-do/myelin/commit/654769df697c7f84e402def336d6cd57bc1ab9b8))
+
+
+### Code Refactoring
+
+* one MemoryEngine behind the MCP server, CLI and dashboard ([#102](https://github.com/et-do/myelin/issues/102)) ([d7866bf](https://github.com/et-do/myelin/commit/d7866bf7b75551c2d454426d8d823d3a0eeefbd6))
+* split recall into named stages ([#105](https://github.com/et-do/myelin/issues/105)) ([6c83680](https://github.com/et-do/myelin/commit/6c83680755903edb4f31ba78e464b4c4db223149))
+
 ## [0.5.0](https://github.com/et-do/myelin/compare/v0.4.1...v0.5.0) (2026-12-01)
 
 
