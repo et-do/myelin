@@ -644,7 +644,7 @@ All parameters use environment variables with a `MYELIN_` prefix. Defaults work 
 | `cross_encoder_model` | `ms-marco-MiniLM-L-6-v2` | Cross-encoder model (22M params) |
 | `lateral_k` | `1` | Max results per session/scope (0 = off) |
 
-For advanced tuning parameters (boosting weights, spreading activation, maintenance thresholds, background worker), see [docs/architecture.md](docs/architecture.md#advanced-configuration).
+For advanced tuning parameters (boosting weights, spreading activation, maintenance thresholds), see [docs/architecture.md](docs/architecture.md#advanced-configuration).
 
 ---
 

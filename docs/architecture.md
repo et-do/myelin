@@ -256,27 +256,15 @@ All parameters use environment variables with a `MYELIN_` prefix. For common set
 | `max_idle_days` | `90` | Days of inactivity before pruning eligibility |
 | `min_access_count` | `2` | Accesses needed to survive pruning |
 | `max_memories` | `0` | Hard memory cap; 0 disables. When exceeded, LRU memories are evicted (pinned memories are never evicted) |
-| `decay_interval_hours` | `0` | Auto-decay sweep interval in hours; 0 disables background timer |
+| `decay_interval_hours` | `0` | Hours between automatic decay sweeps while the MCP server runs; `0` (the default) means stale memories are only pruned when you run `myelin decay` or call the `decay_sweep` tool |
 | `hebbian_delta` | `0.1` | Co-access weight increment |
 | `hebbian_scale` | `0.1` | Logarithmic boost scale |
 | `thalamus_recency_limit` | `20` | Recency buffer size |
-| `consolidation_interval` | `50` | Queue a background consolidation every N stores (0 = disabled) |
+| `consolidation_interval` | `50` | Rebuild the entity graph from all memories on every Nth store (0 = disabled). It runs inside that store call (about 0.04 s per 1,000 memories on a default install, more with the `ner` extra), and that store's response carries a `"consolidation"` summary |
 | `log_level` | `INFO` | Logging verbosity (structured JSON to stderr) |
 | `agent_id` | *(empty)* | Default namespace for `store`/`recall` tool calls that pass no `agent_id` |
 
-### Background Worker Parameters
-
-| Parameter | Default | What It Controls |
-|-----------|---------|-----------------|
-| `worker_decay_interval_hours` | `24.0` | How often the background worker runs a decay sweep (0 = disabled) |
-| `worker_queue_maxsize` | `10` | Max pending consolidation tasks in the queue; extras are dropped safely |
-
-The background worker runs in a daemon thread alongside the MCP server. It handles two types of work:
-
-- **Consolidation** — when `do_store` reaches every `consolidation_interval` stores, it queues a task instead of blocking the store call. The response includes `"consolidation": "scheduled"` so your agent knows work is in flight.
-- **Periodic decay** — every `worker_decay_interval_hours`, the worker automatically prunes stale memories. No need to remember to run `myelin decay` manually.
-
-Worker status is visible in `myelin status` output under the `"worker"` key: last consolidation time, last decay time, and current queue depth.
+`myelin status` reports whether the decay timer is running as `decay_timer_running`.
 
 ---
 
