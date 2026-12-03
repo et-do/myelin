@@ -695,11 +695,11 @@ Then run `myelin --version` and `myelin status` to verify. Your data directory i
 
 What changed in each release, including anything you need to do, is in the [changelog](CHANGELOG.md).
 
-### Patch updates (0.5.0 → 0.5.1)
+### Patch updates (the last number changes)
 
 Bug fixes only. Upgrade and carry on.
 
-### Major updates (0.5 → 0.6 today, 1.x → 2.x after 1.0)
+### Major updates (the middle number while pre-1.0, the first after)
 
 While Myelin is pre-1.0, the middle number is the major version: a `0.X.0` release may change behaviour or the data layout.
 

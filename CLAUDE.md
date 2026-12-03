@@ -12,13 +12,16 @@ uv sync --extra dev                        # install (lockfile pins)
 uv run ruff check . && uv run ruff format --diff .    # whole repo, as CI does
 uv run mypy myelin
 uv run pytest <files> -n auto --benchmark-skip        # the files a change touches
-uv run pytest -n auto --benchmark-skip                # full suite, ~7 min
+uv run pytest -n auto --benchmark-skip                # full suite, ~2 min
 uv run python -m benchmarks.production.run            # real-usage scenario, ~3 min
 uv run python -m benchmarks.regression.run            # full recall gate, ~45 min
 ```
 
 - While working: lint + mypy + the test files the change touches. Full suite
-  at most once per branch; CI runs it on every PR.
+  once per branch before handing it over; CI runs it on every PR.
+- `tests/conftest.py` limits each xdist worker to one compute thread and
+  shares the two loaded models between tests. Without that the suite takes
+  four times as long; keep both when changing the fixtures.
 - Anything that can change recall results (the recall pipeline, what gets
   stored, embedding/reranker dependencies) must pass the benchmark gate. CI
   runs the smoke gate on every PR that touches `myelin/`, `benchmarks/` or
