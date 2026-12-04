@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -439,6 +440,77 @@ class TestDoStoreChunksAndReplace:
         assert result["status"] in ("updated", "stored")
         if result["status"] == "updated":
             assert "replaced" in result
+
+
+class TestCredentialsAreNotStored:
+    """Agents paste what they see; a token must not end up in memory."""
+
+    # Assembled here so the file holds nothing that looks like a live token.
+    TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+    NOTE = f"The release bot pushes tags with {TOKEN} from the CI runner"
+
+    def _stored_text(self, engine: MemoryEngine) -> str:
+        return " ".join(m["content"] for m in engine.memories())
+
+    def test_credential_is_blanked_out_before_storing(
+        self, engine: MemoryEngine
+    ) -> None:
+        result = engine.store(self.NOTE)
+
+        assert result["status"] == "stored"
+        assert result["redacted"] == ["github-token"]
+        assert self.TOKEN not in self._stored_text(engine)
+        recalled = engine.recall("how does the release bot push tags")
+        assert "[REDACTED:github-token]" in recalled[0]["content"]
+        assert self.TOKEN not in json.dumps(recalled)
+
+    def test_response_never_repeats_the_credential(self, engine: MemoryEngine) -> None:
+        assert self.TOKEN not in json.dumps(engine.store(self.NOTE))
+
+    def test_ordinary_memory_reports_nothing_redacted(
+        self, engine: MemoryEngine
+    ) -> None:
+        result = engine.store("The release bot pushes tags from the CI runner")
+        assert "redacted" not in result
+
+    def test_credential_inside_a_long_document_is_removed_from_every_chunk(
+        self, engine: MemoryEngine
+    ) -> None:
+        paragraph = "The deployment runbook describes each step of a release. " * 12
+        document = paragraph + "\n\n" + self.NOTE + "\n\n" + paragraph
+        result = engine.store(document)
+
+        assert result["chunks"] > 1
+        assert result["redacted"] == ["github-token"]
+        assert self.TOKEN not in self._stored_text(engine)
+
+    def test_ingested_files_are_scanned_too(
+        self, engine: MemoryEngine, tmp_path: Path
+    ) -> None:
+        note = tmp_path / "notes.md"
+        note.write_text(self.NOTE)
+        engine.ingest(str(note))
+        assert self.TOKEN not in self._stored_text(engine)
+        assert "[REDACTED:github-token]" in self._stored_text(engine)
+
+    def test_reject_mode_stores_nothing_and_says_why(
+        self, tmp_settings: MyelinSettings
+    ) -> None:
+        engine = MemoryEngine(tmp_settings.model_copy(update={"secret_scan": "reject"}))
+        result = engine.store(self.NOTE)
+
+        assert result["status"] == "rejected"
+        assert result["reason"] == "contains a credential (github-token)"
+        assert engine.status()["memory_count"] == 0
+
+    def test_off_mode_stores_the_text_as_given(
+        self, tmp_settings: MyelinSettings
+    ) -> None:
+        engine = MemoryEngine(tmp_settings.model_copy(update={"secret_scan": "off"}))
+        result = engine.store(self.NOTE)
+
+        assert "redacted" not in result
+        assert self.TOKEN in self._stored_text(engine)
 
 
 class TestMemories:

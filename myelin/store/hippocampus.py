@@ -50,6 +50,7 @@ from .migrations import migrate, stored_version
 from .neocortex import SemanticNetwork
 from .perirhinal import SummaryIndex, summarise
 from .prefrontal import classify_memory_type
+from .redaction import redact
 
 if TYPE_CHECKING:
     from sentence_transformers import SentenceTransformer
@@ -185,9 +186,22 @@ class Hippocampus:
         Duplicates are only looked for in the memory's own namespace
         (``metadata.agent_id``; the shared namespace when unset), so one
         agent can neither block nor overwrite another agent's memory.
+
+        Credentials are blanked out of the content first (see
+        :mod:`myelin.store.redaction`), unless ``secret_scan`` is ``"off"``;
+        with ``"reject"`` such content is not stored at all.  The returned
+        Memory lists what was blanked out in ``redacted``.
         """
+        redacted: list[str] = []
+        if self._settings.secret_scan != "off":
+            content, redacted = redact(content)
+            if redacted and self._settings.secret_scan == "reject":
+                return None
         with self._lock:
-            return self._store_impl(content, metadata, overwrite=overwrite)
+            memory = self._store_impl(content, metadata, overwrite=overwrite)
+        if memory is not None:
+            memory.redacted = redacted
+        return memory
 
     def _store_impl(
         self,

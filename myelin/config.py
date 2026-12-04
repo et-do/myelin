@@ -1,7 +1,7 @@
 """Configuration — data directory and runtime settings."""
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings
@@ -17,6 +17,12 @@ class MyelinSettings(BaseSettings):
     # Namespace the MCP store/recall tools use when the caller passes no
     # agent_id.  Set per client in its MCP config; empty = shared namespace.
     agent_id: str = ""
+
+    # What store does with content that contains a credential (an API key,
+    # a private key, a password in a URL, ...): "redact" stores it with the
+    # credential blanked out, "reject" does not store it, "off" stores it
+    # as it is.
+    secret_scan: Literal["redact", "reject", "off"] = "redact"
 
     # Recall defaults
     default_n_results: int = 5

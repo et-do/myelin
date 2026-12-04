@@ -5,14 +5,19 @@ What is in progress, what comes next, and the backlog. Finished work is not list
 ## Where things stand (3 Dec 2026)
 
 - **Released:** 0.6.0 (on PyPI, 3 Dec 2026).
-- **On `main`, not yet released:** the regression gate split over parallel jobs and moved to the release PR (#107); a cross-encoder with no preference no longer decides the ranking (#108); the unit suite in 2 minutes instead of 8 (#110); the PR-title check (#111); the entity graph is rebuilt at server start and before `myelin graph` (#112). The release PR for 0.6.1 is open.
-- **Open branches:** `ci/release-gate-own-workflow` → `main`: the full gate gets its own workflow, which only runs on the release PR.
+- **On `main`, not yet released:** the regression gate split over parallel jobs (#107) with its own release workflow (#114); a cross-encoder with no preference no longer decides the ranking (#108); the unit suite in 2 minutes (#110); the PR-title check (#111); the entity graph rebuilt at server start and before `myelin graph` (#112); the repo's own MCP server for Claude Code (#113); agent instructions and examples (#115). The release PR for 0.6.1 is open.
+- **Open branches:** `chore/remove-mcp-json-example` → `main` (contributor docs only). `feat/redact-credentials` → `main`: `store` blanks out credentials before a memory is written (item 1 below). Merging it turns the pending release into 0.7.0; merge the release PR first if 0.6.1 should go out as fixes only.
 
 ## Next up, in order
 
 One branch and one PR into `main` per item.
 
-1. **Paraphrased questions about short notes.** The production scenario scores 70% top-1 / 90% top-5 on them (60% / 80% before `fix/reranker-noise`); every other behaviour is 100%.
+1. **Secrets and personal data.**
+   - On `feat/redact-credentials`: `store` blanks out credentials (token formats, private keys, passwords in URLs, labelled values) before the text is embedded or written; `MYELIN_SECRET_SCAN` = `redact` (default), `reject` or `off`. Measured on 31M characters of benchmark conversations and this repository's docs: no false positives, and five real credentials found in the public benchmark data.
+   - Next, as its own PR: the way out and what is already stored. Scrub recall results with the same patterns, so a credential stored by an older version stops reaching agents straight away; and `myelin scan` to list memories that contain credentials (ids and kinds, never values) with `--redact` to rewrite them. Rewriting needs a way to replace a memory's text while keeping its id, dates, access count and pins, which `forget` + `store` does not; the session summary of the memory has to be rebuilt too.
+   - Then, optional: patterns for personal data (email addresses, phone numbers, card numbers), off by default and switched on per deployment. Not names: they cannot be detected reliably, and remembering who owns what is the product working. Decided 4 Dec 2026: credentials are the tool's job by default, personal data is the deployer's decision.
+   - Related: ChromaDB's `anonymized_telemetry` setting defaults to on. In 1.5.9 its sender is an empty function, so nothing is sent, but Myelin should switch the setting off explicitly so a ChromaDB upgrade cannot change that. Careful: two clients on one path with different settings raise an error, and the tests open their own clients.
+2. **Paraphrased questions about short notes.** The production scenario scores 70% top-1 / 90% top-5 on them (60% / 80% before `fix/reranker-noise`); every other behaviour is 100%.
    - Fixed on `fix/reranker-noise`: when the cross-encoder scores every candidate as unrelated, its scores differ only by noise, and recall used to stretch that noise to the full 0-1 range and give it 60% of the final score. With `neocortex_min_spread` (default 8) a spread smaller than that is no longer stretched. The guard acts on half of the scenario's recalls but on 1 of 24 LongMemEval and 43 of 327 LoCoMo recalls, and the gate's LongMemEval and LoCoMo scores are unchanged.
    - Three questions still miss:
      - "how do I undo a bad production release": the right memory is now second (was sixth). The embedding search has it first by a small margin, and a one-point difference in cross-encoder score still tips it. It would take a guard near 16, which touches about 60% of the benchmark recalls; untested.
@@ -20,20 +25,20 @@ One branch and one PR into `main` per item.
      - "what happens when someone hammers the sign-in form": neither model connects it with "five attempts per minute". Known miss.
    - Lowering the cross-encoder's weight across the board is not the fix: at 0.3 the gate fails (LongMemEval R@1 91.7% → 83.3%, LoCoMo R@10 95.5% → 91.7%).
    - Left to try, each against the full gate: larger guard values; a reranker trained on short passages.
-2. **Entity graph follow-ups.**
+3. **Entity graph follow-ups.**
    - Fixed in #112: the graph is rebuilt when the server starts and before `myelin graph` draws. The every-50-stores trigger counts from process start, so a server restarted before 50 stores never consolidated; the maintainer's own graph still had every entity typed "auto", as 0.2 wrote them.
    - Seen in that graph: "VS Code Bridge Mode" becomes `code bridge mode` (the capitalised-name pattern skips the all-caps `VS`), headings such as "Decisions Made" become entities, and `CONTRIBUTING` is not on the marker-word list next to `README` and `CHANGELOG`.
    - Two-letter acronyms are noisy (`VS` from "VS Code"), and multi-word product names are not recognised without the `ner` extra.
    - `myelin stats` could list entities per type, so a question like "why is everything auto" does not need a SQL query.
-3. **Recall internals.**
+4. **Recall internals.**
    - Done: the engine class (#102), recall split into named stages (#105), and the per-stage score record on `feat/debug-recall-steps`.
-   - Left: name the inline constants as settings (`n * 3`, `min_weight=0.3`, `alpha * 0.5`, `0.1 * r_boost`, `top_n=5` / `top_n=8`), behaviour-preserving with the gate unchanged. Then the reranker fix (item 1), which can now be read off `debug-recall`: the "cross-encoder blend" line is where a correct short memory loses its lead.
+   - Left: name the inline constants as settings (`n * 3`, `min_weight=0.3`, `alpha * 0.5`, `0.1 * r_boost`, `top_n=5` / `top_n=8`), behaviour-preserving with the gate unchanged. The remaining reranker work (item 2) can be read off `debug-recall`: the "cross-encoder blend" line is where a correct short memory loses its lead.
    - To check a recall refactor in 3 minutes instead of 45: dump every result and score for the production scenario's queries before and after, and compare the files. Worth turning into a script under `benchmarks/` when it is needed a third time.
    - Recall holds one lock for the whole pipeline, so overlapping recalls queue.
-4. **`feat/memory-provenance`.**
+5. **`feat/memory-provenance`.**
    - Fill `source` from the MCP handshake's client name when the caller passes none.
    - `myelin reassign --source <client> | --from-agent <id> --to-agent <id>`: metadata-only move between namespaces.
-5. **`ci/hardening`** (each its own small PR).
+6. **`ci/hardening`** (each its own small PR).
    - Test matrix for Python 3.11 / 3.12 / 3.13 (CI runs 3.13 only).
    - Coverage floor; mypy in pre-commit; type-check `benchmarks/`; unclosed-SQLite `ResourceWarning`s.
    - Optional: a lowest-allowed-versions job.

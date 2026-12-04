@@ -17,3 +17,13 @@ def test_queries_only_reference_memories_that_exist() -> None:
         assert referenced, f"{q['id']} checks nothing"
         assert referenced <= set(keys), f"{q['id']}: {referenced - set(keys)}"
         assert q.get("min_hits", 1) <= max(len(q.get("expect", [])), 1)
+
+
+def test_scenario_memories_contain_nothing_the_store_would_redact() -> None:
+    """The scenario measures ranking; a redaction would change what it stores."""
+    from benchmarks.production.scenario import FORGOTTEN, MEMORIES, UPDATES
+    from myelin.store.redaction import redact
+
+    texts = [m["content"] for m in MEMORIES + FORGOTTEN]
+    texts += [text for u in UPDATES for text in (u["old"], u["new"])]
+    assert [t for t in texts if redact(t)[1]] == []
