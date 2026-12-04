@@ -314,8 +314,8 @@ Add the block below to the instructions file your tool reads:
 
 | Tool | File |
 |---|---|
-| GitHub Copilot (VS Code) | `.github/copilot-instructions.md` in the project |
-| Claude Code | `CLAUDE.md` in the project, or `~/.claude/CLAUDE.md` for every project |
+| GitHub Copilot (VS Code) | `.github/copilot-instructions.md` in the project. This repository's own file is an example: [`.github/copilot-instructions.md`](.github/copilot-instructions.md) |
+| Claude Code | `CLAUDE.md` in the project, or `~/.claude/CLAUDE.md` for every project. A ready-made file to copy: [`examples/CLAUDE.md.example`](examples/CLAUDE.md.example) |
 | Other agents | their equivalent (many read `AGENTS.md`) |
 
 The same text works in all of them. Add a line of your own naming the `project` value to use, for example: *In this repository, use `project="myapp"`.*

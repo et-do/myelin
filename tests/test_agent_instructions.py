@@ -26,6 +26,11 @@ def test_this_repository_uses_the_block_the_readme_recommends() -> None:
     assert _readme_block() in own
 
 
+def test_the_claude_example_carries_the_same_block() -> None:
+    example = (ROOT / "examples" / "CLAUDE.md.example").read_text(encoding="utf-8")
+    assert _readme_block() in example
+
+
 def test_block_only_names_tools_and_parameters_that_exist() -> None:
     """A renamed tool or parameter must not survive in the advice."""
     import inspect
