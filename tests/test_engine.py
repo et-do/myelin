@@ -513,6 +513,102 @@ class TestCredentialsAreNotStored:
         assert self.TOKEN in self._stored_text(engine)
 
 
+class TestScanStoredCredentials:
+    """Data directories written before the store checked for credentials."""
+
+    TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+    NOTE = f"The release bot pushes tags with {TOKEN} from the CI runner"
+
+    @pytest.fixture()
+    def old_data(self, tmp_settings: MyelinSettings) -> dict[str, str]:
+        """A directory holding one clean memory and one with a token."""
+        old = MemoryEngine(tmp_settings.model_copy(update={"secret_scan": "off"}))
+        clean = old.store("Deploys go out on Tuesdays after the release review")
+        leaky = old.store(self.NOTE, project="infra")
+        old.pin(leaky["id"])
+        old.close()
+        return {"clean": clean["id"], "leaky": leaky["id"]}
+
+    def _everything_on_disk(self, engine: MemoryEngine) -> str:
+        hc = engine.hippocampus
+        memories = hc._collection.get(include=["documents", "metadatas"])
+        summaries = hc._summaries._collection.get(include=["documents"])
+        return json.dumps([memories["documents"], memories["metadatas"], summaries])
+
+    def test_scan_lists_what_is_affected_without_the_credential(
+        self, engine: MemoryEngine, old_data: dict[str, str]
+    ) -> None:
+        report = engine.scan_credentials()
+
+        assert report["scanned"] == 2
+        assert report["fixed"] is False
+        memory_hits = [f for f in report["found"] if f["where"] == "memory"]
+        assert memory_hits == [
+            {
+                "id": old_data["leaky"],
+                "where": "memory",
+                "project": "infra",
+                "kinds": ["github-token"],
+            }
+        ]
+        assert self.TOKEN not in json.dumps(report)
+        assert self.TOKEN in self._everything_on_disk(engine)  # nothing changed
+
+    def test_fix_removes_the_credential_from_everything_stored(
+        self, engine: MemoryEngine, old_data: dict[str, str]
+    ) -> None:
+        report = engine.scan_credentials(fix=True)
+
+        assert report["fixed"] is True
+        on_disk = self._everything_on_disk(engine)
+        assert self.TOKEN not in on_disk
+        assert self.TOKEN.lower() not in on_disk.lower()  # nor as a topic keyword
+        assert "[REDACTED:github-token]" in on_disk
+        assert engine.scan_credentials()["found"] == []
+
+    def test_fixed_memory_keeps_its_identity(
+        self, engine: MemoryEngine, old_data: dict[str, str]
+    ) -> None:
+        before = {m["id"]: m for m in engine.memories()}
+        engine.scan_credentials(fix=True)
+        after = {m["id"]: m for m in engine.memories()}
+
+        assert set(after) == set(before)
+        leaky = after[old_data["leaky"]]
+        for key in ("created_at", "access_count", "project", "parent_id"):
+            assert leaky[key] == before[old_data["leaky"]][key]
+        assert engine.status()["pinned_count"] == 1
+        # The untouched memory is exactly as it was.
+        assert after[old_data["clean"]] == before[old_data["clean"]]
+
+    def test_fixed_memory_is_still_found_by_its_meaning(
+        self, engine: MemoryEngine, old_data: dict[str, str]
+    ) -> None:
+        engine.scan_credentials(fix=True)
+        recalled = engine.recall("how does the release bot push tags", project="infra")
+        assert recalled[0]["id"] == old_data["leaky"]
+
+    def test_credential_inside_a_long_document(
+        self, engine: MemoryEngine, tmp_settings: MyelinSettings
+    ) -> None:
+        paragraph = "The deployment runbook describes each step of a release. " * 12
+        old = MemoryEngine(tmp_settings.model_copy(update={"secret_scan": "off"}))
+        old.store(paragraph + "\n\n" + self.NOTE + "\n\n" + paragraph)
+        old.close()
+
+        engine.scan_credentials(fix=True)
+
+        assert self.TOKEN not in self._everything_on_disk(engine)
+
+    def test_clean_directory_reports_nothing(self, engine: MemoryEngine) -> None:
+        engine.store("Deploys go out on Tuesdays after the release review")
+        assert engine.scan_credentials(fix=True) == {
+            "scanned": 1,
+            "found": [],
+            "fixed": False,
+        }
+
+
 class TestMemories:
     def test_empty_store_has_no_memories(self, engine: MemoryEngine) -> None:
         assert engine.memories() == []

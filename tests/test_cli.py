@@ -66,6 +66,53 @@ class TestCmdImport:
         assert len(engine.recall("nightly reindex job", agent_id="ci-bot")) == 1
 
 
+class TestCmdScan:
+    TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+
+    @pytest.fixture()
+    def leaky(self, tmp_settings: MyelinSettings) -> None:
+        old = MemoryEngine(tmp_settings.model_copy(update={"secret_scan": "off"}))
+        old.store(f"The release bot pushes tags with {self.TOKEN} from the CI runner")
+        old.close()
+
+    def test_clean_store_exits_zero(self, capsys: pytest.CaptureFixture[str]) -> None:
+        with patch("sys.argv", ["myelin", "scan"]):
+            main()
+        assert "No credentials found" in capsys.readouterr().out
+
+    def test_findings_exit_one_and_never_print_the_credential(
+        self, leaky: None, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        with patch("sys.argv", ["myelin", "scan"]), pytest.raises(SystemExit) as stop:
+            main()
+        out = capsys.readouterr().out
+        assert stop.value.code == 1
+        assert "github-token" in out
+        assert "myelin scan --redact" in out
+        assert self.TOKEN not in out
+
+    def test_redact_cleans_up_and_exits_zero(
+        self, leaky: None, engine: MemoryEngine, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        with patch("sys.argv", ["myelin", "scan", "--redact"]):
+            main()
+        out = capsys.readouterr().out
+        assert "Blanked out in place" in out
+        assert "Rotate" in out
+        assert self.TOKEN not in json.dumps(engine.memories())
+
+        with patch("sys.argv", ["myelin", "scan"]):
+            main()  # nothing left: no SystemExit
+        assert "No credentials found" in capsys.readouterr().out
+
+    def test_json_output(self, leaky: None, capsys: pytest.CaptureFixture[str]) -> None:
+        with patch("sys.argv", ["myelin", "scan", "--json"]), pytest.raises(SystemExit):
+            main()
+        report = json.loads(capsys.readouterr().out)
+        assert report["scanned"] == 1
+        assert report["found"][0]["kinds"] == ["github-token"]
+
+
 class TestCmdDecay:
     def test_decay_no_stale(self, capsys: pytest.CaptureFixture[str]) -> None:
         with patch("sys.argv", ["myelin", "decay"]):

@@ -250,6 +250,38 @@ class SummaryIndex:
                 out.append((pid, 1.0 - dist))
         return out
 
+    def scan_credentials(self, *, fix: bool = False) -> list[dict[str, Any]]:
+        """Summaries that contain credentials; with *fix*, blank them out.
+
+        A summary is made of sentences taken from the memory, so a credential
+        in the memory can be in its summary too.
+        """
+        from .redaction import redact
+
+        stored = self._collection.get(include=["documents", "metadatas"])
+        findings: list[dict[str, Any]] = []
+        for sid, doc, meta in zip(
+            stored["ids"], stored["documents"] or [], stored["metadatas"] or []
+        ):
+            clean, kinds = redact(doc or "")
+            if not kinds:
+                continue
+            findings.append(
+                {
+                    "id": str(meta.get("parent_id") or sid),
+                    "where": "summary",
+                    "project": "",
+                    "kinds": kinds,
+                }
+            )
+            if fix:
+                self._collection.update(
+                    ids=[sid],
+                    documents=[clean],
+                    embeddings=[self._embedder.encode(clean).tolist()],
+                )
+        return findings
+
     def delete_many(self, parent_ids: list[str]) -> None:
         """Delete the summary entries for these IDs; missing ones are ignored."""
         if parent_ids:

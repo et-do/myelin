@@ -911,6 +911,61 @@ class Hippocampus:
                 if doc
             ]
 
+    def scan_credentials(self, *, fix: bool = False) -> list[dict[str, Any]]:
+        """Stored text that contains credentials; with *fix*, blank it out.
+
+        ``store`` has blanked out credentials only since that check exists;
+        this looks at what is already on disk: every memory (each chunk of a
+        long one) and every session summary.  Returns one entry per affected
+        record: ``id``, ``where`` ("memory" or "summary"), ``project`` and
+        the ``kinds`` found.  The credentials themselves are never returned.
+
+        With *fix*, the text is rewritten with ``[REDACTED:<kind>]`` in place
+        of each credential, embedded again, and its topic keywords are
+        recomputed (they are derived from the text).  Ids, dates, access
+        counts and everything keyed by id (pins, co-access links) stay as
+        they are.
+        """
+        with self._lock:
+            stored = self._collection.get(include=["documents", "metadatas"])
+            findings: list[dict[str, Any]] = []
+            ids: list[str] = []
+            documents: list[str] = []
+            metadatas: list[dict[str, Any]] = []
+            for mid, doc, meta in zip(
+                stored["ids"], stored["documents"] or [], stored["metadatas"] or []
+            ):
+                clean, kinds = redact(doc or "")
+                if not kinds:
+                    continue
+                findings.append(
+                    {
+                        "id": mid,
+                        "where": "memory",
+                        "project": str(meta.get("project") or ""),
+                        "kinds": kinds,
+                    }
+                )
+                if fix:
+                    new_meta: dict[str, Any] = dict(meta)
+                    # Derived from the text; cleared first because
+                    # _attach_ec_coords only sets what it finds.
+                    new_meta.update(ec_topics="", ec_region="", ec_speakers="")
+                    self._attach_ec_coords(new_meta, clean)
+                    ids.append(mid)
+                    documents.append(clean)
+                    metadatas.append(new_meta)
+            if ids:
+                embeddings = self._embedder.encode(documents)
+                self._collection.update(
+                    ids=ids,
+                    documents=documents,
+                    embeddings=[e.tolist() for e in embeddings],
+                    metadatas=metadatas,
+                )
+            findings.extend(self._summaries.scan_credentials(fix=fix))
+            return findings
+
     def get_by_ids(self, ids: list[str]) -> list[Memory]:
         """Retrieve specific memories by ID (used by thalamic buffer)."""
         if not ids:

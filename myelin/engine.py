@@ -566,6 +566,26 @@ class MemoryEngine:
             for m in hc.get_all_content()
         ]
 
+    def scan_credentials(self, fix: bool = False) -> dict[str, Any]:
+        """Look for credentials in what is already stored; optionally remove them.
+
+        Returns ``scanned`` (number of memories looked at), ``found`` (one
+        entry per affected memory or summary, without the credential) and
+        ``fixed``.  With *fix*, the affected text is rewritten in place and
+        the entity graph is rebuilt, since an entity may have been derived
+        from the text that was removed.
+        """
+        hc = self.hippocampus
+        found = hc.scan_credentials(fix=fix)
+        if fix and found and self.neocortex.entity_count() > 0:
+            self.consolidate()
+        logger.info(
+            "credential scan: %d record(s) affected%s",
+            len(found),
+            ", blanked out" if fix and found else "",
+        )
+        return {"scanned": hc.count(), "found": found, "fixed": bool(fix and found)}
+
     def consolidate(self) -> dict[str, Any]:
         """Replay episodic memories into the semantic network (CLS)."""
         hc = self.hippocampus
