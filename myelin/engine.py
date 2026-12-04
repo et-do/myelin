@@ -380,7 +380,7 @@ class MemoryEngine:
         return [
             {
                 "id": r.memory.id,
-                "content": r.memory.content,
+                "content": self._scrub(r.memory.content),
                 "score": round(r.score, 4),
                 "project": r.memory.metadata.project,
                 "scope": r.memory.metadata.scope,
@@ -391,6 +391,20 @@ class MemoryEngine:
             }
             for r in results
         ]
+
+    def _scrub(self, content: str) -> str:
+        """Content as it may leave the engine.
+
+        ``store`` blanks out credentials on the way in, but a memory written
+        by a version without that check, or while it was switched off, still
+        holds them.  They are blanked out again here, so such a memory does
+        not hand the credential to whoever recalls it.
+        """
+        if self.cfg.secret_scan == "off":
+            return content
+        from .store.redaction import redact
+
+        return redact(content)[0]
 
     def forget(self, memory_id: str) -> dict[str, Any]:
         """Forget a memory by ID."""
@@ -693,7 +707,7 @@ class MemoryEngine:
         for rank, r in enumerate(results, start=1):
             similarity = last(r, "similarity")
             reranked = last(r, "merged_reranker", "reranker")
-            preview = r.memory.content
+            preview = self._scrub(r.memory.content)
             if len(preview) > 150:
                 preview = preview[:147] + "..."
             debug_results.append(
