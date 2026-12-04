@@ -7,15 +7,18 @@
     },
     // Named volume for .venv so host venv doesn't conflict with container Linux venv.
     // Named volume for ~/.claude so Claude Code sessions, memory and login survive rebuilds.
+    // Named volume for ~/.myelin-dev, the data directory of the repo's own MCP server
+    // (.mcp.json), so it accumulates real use across rebuilds.
     "mounts": [
         "source=${localWorkspaceFolderBasename}-venv,target=${containerWorkspaceFolder}/.venv,type=volume",
-        "source=${localWorkspaceFolderBasename}-claude,target=/home/vscode/.claude,type=volume"
+        "source=${localWorkspaceFolderBasename}-claude,target=/home/vscode/.claude,type=volume",
+        "source=${localWorkspaceFolderBasename}-myelin-dev,target=/home/vscode/.myelin-dev,type=volume"
     ],
     // Keeps .claude.json inside the persisted volume instead of the home directory
     "containerEnv": {
         "CLAUDE_CONFIG_DIR": "/home/vscode/.claude"
     },
-    "postCreateCommand": "sudo chown vscode:vscode .venv /home/vscode/.claude && UV_LINK_MODE=copy uv sync --extra dev && uv run pre-commit install",
+    "postCreateCommand": "sudo chown vscode:vscode .venv /home/vscode/.claude /home/vscode/.myelin-dev && UV_LINK_MODE=copy uv sync --extra dev && uv run pre-commit install",
     // Forward host OPENAI_API_KEY into the container (used by benchmark evaluation)
     "remoteEnv": {
         "HF_TOKEN": "${localEnv:HF_TOKEN}",

@@ -148,6 +148,12 @@ People run Myelin against data directories created by earlier releases, so a cha
   - A data directory opened by a branch with a newer schema logs a warning when an older branch opens it afterwards, and `myelin status` shows `schema_version` next to `schema_version_supported`. Point `MYELIN_DATA_DIR` at a scratch directory when trying out a branch that migrates.
 - **Behaviour** (what a tool returns or accepts, defaults): mark the commit breaking (`fix!:` / `feat!:`) and write the `BREAKING CHANGE:` footer for the person upgrading: what changed, and what they need to do. That footer becomes the "⚠ BREAKING CHANGES" entry in the changelog, which is the one place per-release upgrade guidance lives. The README "Upgrading" section holds only instructions that do not change from release to release.
 
+## Trying your changes through a real client
+
+The repository's `.mcp.json` gives Claude Code a `myelin` server that runs your checkout (`uv run myelin serve`) on a separate data directory, `~/.myelin-dev`. Claude Code asks once before it uses a server defined by a repository. The server runs the code as it was when it started, so reconnect it (`/mcp`) after changing code or switching branches.
+
+Keep it on that directory. Code from a checkout may carry a migration that is not released yet, and it should never open the data directory your installed Myelin uses (`~/.myelin`).
+
 ## Quality Checks
 
 ### CI jobs

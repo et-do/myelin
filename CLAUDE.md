@@ -110,6 +110,26 @@ release-please builds the changelog from squash-commit **titles** only.
   opens a store or re-implements an operation. New behaviour goes in the
   engine and is tested there (`tests/test_engine.py`, `engine` fixture).
 
+## The `myelin` MCP server in this repository
+
+`.mcp.json` starts the checked-out code as an MCP server (`uv run myelin
+serve`) on its own data directory, `~/.myelin-dev`, so the tools get real use
+while they are being changed.
+
+- Use it as a user would, following `.github/copilot-instructions.md` with
+  `project="myelin"`: recall at the start of a task, store decisions and root
+  causes when one is done. A wrong or odd result is a finding: say so, and
+  when it is a ranking problem add a query for it to
+  `benchmarks/production/scenario.py`.
+- It runs the code as it was when the server started. After changing store
+  or recall behaviour, or switching branches, reconnect it (`/mcp`) before
+  judging the change through the tools.
+- Nothing may depend on what is stored there: the plan is `docs/TODO.md`,
+  the rules are this file. If a branch has migrated the directory past what
+  `main` knows, delete its contents and start again.
+- Never point this server, or any code run from a checkout, at a real data
+  directory such as `~/.myelin`.
+
 ## Style
 
 - Keep the codebase small: prefer removing a dependency or a code path over

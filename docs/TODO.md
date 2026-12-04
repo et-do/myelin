@@ -64,6 +64,7 @@ One branch and one PR into `main` per item.
 
 - [ ] The working copy is still on the Windows drive (slow file access from the container). Move it to the WSL filesystem: fresh clone, copy `.env` and benchmark data across.
 - [ ] Delete local leftovers: `.claude-backup/`, `dist/`, and the old stash on `feat/core-unit-tests`.
+- [ ] After `chore/dogfood-mcp-server` is merged: approve the `myelin` server when Claude Code asks, and rebuild the dev container once so `~/.myelin-dev` becomes a volume that survives later rebuilds.
 
 ---
 

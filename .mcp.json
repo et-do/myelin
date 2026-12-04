@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "myelin": {
+      "command": "uv",
+      "args": ["run", "myelin", "serve"],
+      "env": {
+        "MYELIN_DATA_DIR": "${HOME}/.myelin-dev"
+      }
+    }
+  }
+}
