@@ -154,6 +154,20 @@ The repository's `.mcp.json` gives Claude Code a `myelin` server that runs your 
 
 Keep it on that directory. Code from a checkout may carry a migration that is not released yet, and it should never open the data directory your installed Myelin uses (`~/.myelin`).
 
+For GitHub Copilot in VS Code, create `.vscode/mcp.json` with the same command and a scratch directory of your own (any path that is not `~/.myelin`):
+
+```json
+{
+  "servers": {
+    "myelin": {
+      "command": "uv",
+      "args": ["run", "myelin", "serve"],
+      "env": { "MYELIN_DATA_DIR": "/home/you/.myelin-dev" }
+    }
+  }
+}
+```
+
 ## Quality Checks
 
 ### CI jobs
