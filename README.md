@@ -65,7 +65,7 @@
 - **Cross-project knowledge** — architectural patterns from project A inform decisions in project B
 - **Self-organizing** — auto-classifies memory types (decisions, procedures, events), auto-infers recall filters, auto-prunes stale knowledge
 - **Private and local** — all data stays on your machine (or your team's server). No API keys. No cloud dependency. No data leaving your network.
-- **Gets better with use** — frequently co-recalled memories strengthen their association ([Hebbian learning](#hebbian-boost)). The more you use it, the better recall gets.
+- **Gets better with use** — frequently co-recalled memories strengthen their association ([Hebbian learning](#post-recall)). The more you use it, the better recall gets.
 - **98.2% Recall@5 on LongMemEval** — beats LLM-based systems using only local 22M-parameter models
 
 ---
@@ -152,6 +152,10 @@ claude mcp add --transport stdio --scope user myelin -- myelin serve
 </p>
 
 4. Ask your agent: *"Check myelin status"* — it should call the `status` tool and return memory counts.
+
+In **Claude Code**, run `claude mcp list` in a terminal, or `/mcp` inside a session: `myelin` should be listed as connected. Then ask the same question.
+
+**Next:** the agent can now use memory, but it will not do so on its own. [Teaching Your Agent](#teaching-your-agent) has the instructions to give it.
 
 ---
 
@@ -310,7 +314,7 @@ Connecting the MCP server gives your agent the *ability* to store and recall —
 
 ### Agent Instructions
 
-Add the block below to the instructions file your tool reads:
+Copy the ready-made example for your tool into your project, or paste the block below into the instructions file you already have:
 
 | Tool | File in your project | Ready-made example |
 |---|---|---|
@@ -362,7 +366,7 @@ sessions and is shared by every AI tool connected to it.
 ### Tips for Effective Memory
 
 - **Use `project` consistently.** It's the primary organizational axis. An agent working on "myapp" should always store with `project="myapp"` so recall can filter by project.
-- **Pin critical context.** Use `pin_memory` for things every session should know (system architecture, active conventions, team preferences). Pinned memories are prepended to every recall result via the [Thalamus overlay](#thalamus-overlay).
+- **Pin critical context.** Use `pin_memory` for things every session should know (system architecture, active conventions, team preferences). Pinned memories are prepended to every recall result via the [Thalamus overlay](#post-recall).
 - **Consolidation looks after itself.** It runs when the server starts, on every 50th store and before `myelin graph` draws; `myelin consolidate` runs it on demand. It builds the [semantic network](#consolidation-offline) — entity relationships that improve recall quality over time.
 - **Run decay periodically.** `myelin decay` prunes memories that haven't been accessed in 90+ days with fewer than 2 accesses. Keeps the memory clean without manual curation.
 - **Export before major changes.** `myelin export backup.json` creates a full backup you can restore with `myelin import`.
@@ -418,7 +422,7 @@ sessions and is shared by every AI tool connected to it.
 | **recall** | 1000 | **134ms** | 104ms | 173ms | still flat at 10× scale |
 | recall + project filter | 100 | **162ms** | 120ms | 224ms | similar to unfiltered at n=100; benefits grow with n |
 | recall + scope filter | 100 | **149ms** | 76ms | 188ms | similar to unfiltered at n=100; benefits grow with n |
-| [Hebbian](#hebbian-boost) + [Thalamus](#thalamus-overlay) overhead | 100 | **+~10ms** | — | — | seeded Hebbian (~125 pairs); SQLite WAL reads/writes |
+| [Hebbian](#post-recall) + [Thalamus](#post-recall) overhead | 100 | **+~10ms** | — | — | seeded Hebbian (~125 pairs); SQLite WAL reads/writes |
 
 **Retrieval scales flat with collection size.** Recall averages 142ms at n=100, 130ms at n=500, and 134ms at n=1000 — all within the variance of each other. The bottleneck is fixed model inference: embedding the query (~15ms) and cross-encoder scoring the candidate pool (~60ms across 3 probes). HNSW index search adds <5ms at these scales. This means retrieval stays fast as memory grows — a user with 1000 memories pays the same latency as one with 100.
 
@@ -611,7 +615,7 @@ The stages are recorded by the recall itself, so they show what happened in this
 | Tool | Description |
 |---|---|
 | `store` | Encode a memory with context metadata (auto-classifies type, auto-chunks, 500K char limit). Pass `overwrite=true` to replace a near-duplicate instead of rejecting. Pass `agent_id` to store in an isolated namespace. |
-| `recall` | Retrieve by semantic similarity (auto-inferred filters, multi-probe, [Hebbian boost](#hebbian-boost), 10K char limit). Pass `agent_id` to also search that agent's namespace; without it only shared memories are returned. |
+| `recall` | Retrieve by semantic similarity (auto-inferred filters, multi-probe, [Hebbian boost](#post-recall), 10K char limit). Pass `agent_id` to also search that agent's namespace; without it only shared memories are returned. |
 | `forget` | Remove a specific memory by ID |
 | `pin_memory` | Pin a memory — always included in recall results |
 | `unpin_memory` | Remove a pin |
@@ -755,6 +759,8 @@ When a model change does ship, the release notes will include migration instruct
 Bug reports and feature requests are welcome in [GitHub Issues](https://github.com/et-do/myelin/issues).
 
 To work on Myelin itself, start with [CONTRIBUTING.md](CONTRIBUTING.md). It covers the development environment (a Dev Container is included), branching and commit conventions, tests and quality checks, benchmarks, and how releases are made.
+
+[`CLAUDE.md`](CLAUDE.md) and [`.github/copilot-instructions.md`](.github/copilot-instructions.md) in this repository are instructions for AI agents working on Myelin itself. To set up an agent in your own project, use the files in [`examples/`](examples/README.md) instead.
 
 ---
 
