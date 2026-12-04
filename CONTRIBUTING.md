@@ -150,7 +150,15 @@ People run Myelin against data directories created by earlier releases, so a cha
 
 ## Trying your changes through a real client
 
-The repository's `.mcp.json` gives Claude Code a `myelin` server that runs your checkout (`uv run myelin serve`) on a separate data directory, `~/.myelin-dev`. Claude Code asks once before it uses a server defined by a repository. The server runs the code as it was when it started, so reconnect it (`/mcp`) after changing code or switching branches.
+The repository's `.mcp.json` gives Claude Code a `myelin` server that runs your checkout (`uv run myelin serve`) on a separate data directory, `~/.myelin-dev`. The server runs the code as it was when it started, so reconnect it (`/mcp`) after changing code or switching branches.
+
+Claude Code does not use a server that a repository defines until you approve it yourself; a repository cannot approve its own. The `claude` command asks the first time you start it in the folder. In the VS Code extension, approve it in your personal settings for this project, `.claude/settings.local.json` (git-ignored), and start a new conversation:
+
+```json
+{
+  "enabledMcpjsonServers": ["myelin"]
+}
+```
 
 Keep it on that directory. Code from a checkout may carry a migration that is not released yet, and it should never open the data directory your installed Myelin uses (`~/.myelin`).
 
