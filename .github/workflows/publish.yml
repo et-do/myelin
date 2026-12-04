@@ -4,7 +4,7 @@ name: Publish
 # Builds the package and uploads it to PyPI.
 #
 # There is no quality gate here on purpose: the full regression set runs on
-# the release PR (ci.yml, "Release gate") before that PR can be merged.  A
+# the release PR (release-gate.yml) before that PR is merged.  A
 # gate at this point could only fail after the tag and the GitHub release
 # already exist, leaving a release that PyPI does not have.
 #

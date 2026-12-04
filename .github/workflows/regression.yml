@@ -6,7 +6,7 @@ name: Regression
 # - Smoke (12 questions, 1 conversation): on pull requests that touch the
 #   code and again on every push to main.
 # - Full (54 questions, 2 conversations): on the release PR, called from
-#   ci.yml, so a release is tested before its tag exists.
+#   release-gate.yml, so a release is tested before its tag exists.
 #
 # The work is split over parallel jobs.  Each shard runs a slice and uploads
 # its raw results; the last job scores them together and fails if any slice
@@ -17,14 +17,12 @@ on:
     paths:
       - "myelin/**"
       - "benchmarks/**"
-  # Dependency updates can change what recall returns, so the lockfile
-  # counts as code here.
+  # The release PR touches neither path, so it only gets the full set.
   pull_request:
     branches: [main]
     paths:
       - "myelin/**"
       - "benchmarks/**"
-      - "uv.lock"
   workflow_call:
     inputs:
       full:
@@ -56,10 +54,6 @@ jobs:
   # How many shards: sized so that each takes about 15-20 minutes.
   plan:
     name: Plan shards
-    # The release PR also changes the lockfile, but it gets the full set
-    # through ci.yml (which calls this workflow with full: true); do not
-    # run the smoke set next to it.
-    if: ${{ inputs.full || github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release-please--') }}
     runs-on: ubuntu-latest
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
@@ -158,7 +152,7 @@ jobs:
   regression:
     name: Regression gate
     needs: [plan, shard]
-    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

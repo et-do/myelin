@@ -124,7 +124,7 @@ Releases are fully automated via [release-please](https://github.com/googleapis/
 
 1. Merge PRs with conventional commits into `main`
 2. Release-please accumulates changes and opens a **Release PR** with a version bump + CHANGELOG
-3. Every update of the Release PR runs the full regression set (the **Release gate** check). When you're ready to cut a release, wait for that check to be green on the PR's latest commit, then merge the Release PR
+3. Every update of the Release PR runs the full regression set (the **Release gate** workflow). When you're ready to cut a release, wait for its "Regression gate" job to be green on the PR's latest commit, then merge the Release PR
 4. A GitHub Release + version tag is created automatically
 5. The tag triggers `publish.yml`, which builds the package and uploads it to PyPI
 
@@ -161,8 +161,8 @@ People run Myelin against data directories created by earlier releases, so a cha
 | **Dependency vulnerability audit** | PR only | no | OSV database scan of new dependencies. |
 | **PR title** | PR, and again when its title is edited | yes | The title must be a conventional commit with a type from `release-please-config.json`; it becomes the squash commit that release-please reads. The check's message says whether that type is listed in the release notes. |
 | **Tests against newest allowed deps** | Weekly (Monday 05:00 UTC) + manual | no | Installs the newest versions `pyproject.toml` allows instead of `uv.lock`, then runs `myelin status` and `pytest`. This is what a fresh `uv tool install` gets. |
-| **Regression gate** (smoke) | PRs and pushes to main that touch `myelin/**` or `benchmarks/**` (PRs also `uv.lock`) | no | Production scenario + ~12 LME + 1 LoCoMo, split over 3 parallel jobs; fails if recall drops >2pp from baseline. |
-| **Release gate** (full regression) | The Release PR, on every update | yes | Production scenario + ~54 LME + 2 LoCoMo, split over 6 parallel jobs. Skipped, which counts as passing, on every other PR. |
+| **Regression gate** (smoke) | PRs and pushes to main that touch `myelin/**` or `benchmarks/**` | no | Production scenario + ~12 LME + 1 LoCoMo, split over 3 parallel jobs; fails if recall drops >2pp from baseline. |
+| **Release gate** (full regression) | The Release PR only, on every update | no (it exists on that PR alone, so it cannot be a required check) | Production scenario + ~54 LME + 2 LoCoMo, split over 6 parallel jobs. Dependency updates do not get the smoke gate, so this is also where a lockfile change that hurts recall shows up. |
 | **Latency benchmarks** | Weekly (Monday 06:00 UTC) + manual | no | `pytest-benchmark` micro-timings for store/recall. |
 | **Publish** | `v*` tag push (every release) | — | Builds and uploads to PyPI. No gate of its own: the Release gate has already passed. |
 
