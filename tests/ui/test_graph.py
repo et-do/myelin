@@ -113,14 +113,15 @@ class TestGetGraph:
 
 class TestCmdGraph:
     def test_graph_html_served(self, engine: MemoryEngine) -> None:
-        """The page carries the graph and the memories of the engine it is given."""
+        """The page shows the graph of what is stored now, consolidated or not."""
         import socket
         import time
 
         import myelin.cli as cli_mod
 
-        engine.neocortex.add_relationship("jwt", "auth", weight=2.0)
-        engine.store("The auth service signs every JWT with a rotating RS256 key")
+        # Stored but never consolidated: the page must not depend on someone
+        # having run consolidation first.
+        engine.store("ChromaDB keeps the vectors and JWT signs every request")
 
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
@@ -144,11 +145,12 @@ class TestCmdGraph:
         body = resp.read().decode("utf-8")
         assert "myelin" in body
         data = json.loads(body.split("/*APP_DATA*/")[1].split(";")[0].rstrip())
-        assert {n["id"] for n in data["graph"]["nodes"]} == {"jwt", "auth"}
+        nodes = {n["id"]: n["entity_type"] for n in data["graph"]["nodes"]}
+        assert nodes == {"chromadb": "technology", "jwt": "technology"}
         assert data["stats"]["total"] == 1
-        assert "RS256" in data["all_memories"][0]["content"]
+        assert "ChromaDB" in data["all_memories"][0]["content"]
         # The memory mentions both entities, so each node links back to it.
-        assert set(data["graph"]["memories"]) == {"jwt", "auth"}
+        assert set(data["graph"]["memories"]) == {"chromadb", "jwt"}
 
     def test_graph_html_contains_d3_script(self) -> None:
         """Smoke test: HTML template loads D3 from CDN."""

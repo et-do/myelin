@@ -20,7 +20,11 @@ One branch and one PR into `main` per item.
      - "what happens when someone hammers the sign-in form": neither model connects it with "five attempts per minute". Known miss.
    - Lowering the cross-encoder's weight across the board is not the fix: at 0.3 the gate fails (LongMemEval R@1 91.7% → 83.3%, LoCoMo R@10 95.5% → 91.7%).
    - Left to try, each against the full gate: larger guard values; a reranker trained on short passages.
-2. **Entity graph follow-ups.** Two-letter acronyms are noisy (`VS` from "VS Code"), and multi-word product names are not recognised without the `ner` extra.
+2. **Entity graph follow-ups.**
+   - Fixed on `fix/stale-entity-graph`: the graph is rebuilt when the server starts and before `myelin graph` draws. The every-50-stores trigger counts from process start, so a server restarted before 50 stores never consolidated; the maintainer's own graph still had every entity typed "auto", as 0.2 wrote them.
+   - Seen in that graph: "VS Code Bridge Mode" becomes `code bridge mode` (the capitalised-name pattern skips the all-caps `VS`), headings such as "Decisions Made" become entities, and `CONTRIBUTING` is not on the marker-word list next to `README` and `CHANGELOG`.
+   - Two-letter acronyms are noisy (`VS` from "VS Code"), and multi-word product names are not recognised without the `ner` extra.
+   - `myelin stats` could list entities per type, so a question like "why is everything auto" does not need a SQL query.
 3. **Recall internals.**
    - Done: the engine class (#102), recall split into named stages (#105), and the per-stage score record on `feat/debug-recall-steps`.
    - Left: name the inline constants as settings (`n * 3`, `min_weight=0.3`, `alpha * 0.5`, `0.1 * r_boost`, `top_n=5` / `top_n=8`), behaviour-preserving with the gate unchanged. Then the reranker fix (item 1), which can now be read off `debug-recall`: the "cross-encoder blend" line is where a correct short memory loses its lead.

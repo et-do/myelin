@@ -83,6 +83,45 @@ class TestShutdown:
             server._signal_handler(15, None)
 
 
+class TestStartUpRebuildsTheGraph:
+    """The every-N-stores trigger counts stores since the process started.
+
+    A server that is restarted before it has stored N memories never
+    consolidated, so a graph could stay as an old version had left it: one
+    user's still had every entity typed "auto", as 0.2 wrote them.
+    """
+
+    def test_a_graph_left_by_an_old_version_is_rebuilt(self) -> None:
+        server.store("The scheduler builds a DAG of jobs and the DevOps team owns it")
+        graph = server._engine.neocortex
+        graph.add_entity("dag", entity_type="auto")
+        graph.add_entity("no longer mentioned", entity_type="auto")
+
+        server._start_up_in_background()
+
+        dag = graph.get_entity("dag")
+        assert dag is not None and dag["entity_type"] == "technology"
+        assert graph.get_entity("devops") is not None
+        assert graph.get_entity("no longer mentioned") is None
+
+    def test_left_alone_when_consolidation_is_switched_off(
+        self, tmp_settings: MyelinSettings
+    ) -> None:
+        server.configure(tmp_settings.model_copy(update={"consolidation_interval": 0}))
+        server.store("The scheduler builds a DAG of jobs and the DevOps team owns it")
+        graph = server._engine.neocortex
+        graph.add_entity("kept as it was", entity_type="auto")
+
+        server._start_up_in_background()
+
+        assert graph.get_entity("kept as it was") is not None
+        assert graph.get_entity("dag") is None
+
+    def test_a_failing_rebuild_does_not_stop_start_up(self) -> None:
+        with patch.object(MemoryEngine, "consolidate", side_effect=RuntimeError):
+            server._start_up_in_background()  # must not raise
+
+
 class TestStartupDoesNotWaitForModels:
     """MCP clients give up on a slow handshake; startup took ~26 s before."""
 

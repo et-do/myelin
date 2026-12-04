@@ -333,8 +333,8 @@ You have access to a long-term memory system (Myelin) via MCP tools.
 ### Maintenance
 - After extended sessions (10+ stores), run `consolidate` to build the
   [semantic network](#consolidation-offline) — it improves recall by linking related entities.
-- [Consolidation](#consolidation-offline) auto-triggers every 50 stores, but running it manually
-  after a burst of activity gives immediate benefit.
+- [Consolidation](#consolidation-offline) runs when the server starts and on every 50th store,
+  but running it manually after a burst of activity gives immediate benefit.
 - Periodically run `decay_sweep` to prune stale memories (90+ days idle,
   <2 accesses).
 
@@ -348,7 +348,7 @@ You have access to a long-term memory system (Myelin) via MCP tools.
 
 - **Use `project` consistently.** It's the primary organizational axis. An agent working on "myapp" should always store with `project="myapp"` so recall can filter by project.
 - **Pin critical context.** Use `pin_memory` for things every session should know (system architecture, active conventions, team preferences). Pinned memories are prepended to every recall result via the [Thalamus overlay](#thalamus-overlay).
-- **Run consolidation periodically.** `myelin consolidate` (or it auto-runs every 50 stores) builds the [semantic network](#consolidation-offline) — entity relationships that improve recall quality over time.
+- **Consolidation looks after itself.** It runs when the server starts, on every 50th store and before `myelin graph` draws; `myelin consolidate` runs it on demand. It builds the [semantic network](#consolidation-offline) — entity relationships that improve recall quality over time.
 - **Run decay periodically.** `myelin decay` prunes memories that haven't been accessed in 90+ days with fewer than 2 accesses. Keeps the memory clean without manual curation.
 - **Export before major changes.** `myelin export backup.json` creates a full backup you can restore with `myelin import`.
 
@@ -477,7 +477,7 @@ STORE (fast, zero-LLM)              RECALL (multi-probe)
 | **Hebbian Boost** | Co-retrieved memories strengthen mutual links |
 | **Thalamus Overlay** | Prepends pinned memories, tracks recency |
 | **Decay Sweep** | TTL pruning of unrehearsed, low-access memories |
-| **Consolidation** | Entity extraction → semantic network (auto-triggers every N stores) |
+| **Consolidation** | Entity extraction → semantic network (at server start and every N stores) |
 
 #### Consolidation (offline)
 
