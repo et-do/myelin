@@ -202,7 +202,7 @@ Create a `.vscode/mcp.json` in the repo:
 
 **2. Decide whether to commit the data:**
 
-- **Commit `.myelin/`** — the team shares accumulated knowledge (architectural decisions, conventions, debugging history). New contributors inherit project memory. Good for stable, curated knowledge.
+- **Commit `.myelin/`** — the team shares accumulated knowledge (architectural decisions, conventions, debugging history). New contributors inherit project memory. Good for stable, curated knowledge. Read [Secrets and personal data](#secrets-and-personal-data) first: what is in the directory becomes part of the repository's history.
 - **Gitignore `.myelin/`** — each developer builds their own memory. Add `.myelin/` to `.gitignore`. Good for personal workflow memory you don't want to share.
 
 **3. Add agent instructions** (see [Teaching Your Agent](#teaching-your-agent) below).
@@ -639,6 +639,24 @@ All data lives in `~/.myelin/` (configurable via `MYELIN_DATA_DIR`):
 
 SQLite files use WAL mode for concurrent read performance. For more on inspecting these databases, see [docs/architecture.md](docs/architecture.md#inspecting-your-data).
 
+### Secrets and personal data
+
+Everything is stored locally, in plain text, in the data directory. Myelin does not send your memories anywhere; its only network access is downloading the two models from Hugging Face. But whatever is stored comes back in later recalls, and from there goes to whichever AI tool asked.
+
+**Credentials are blanked out before a memory is stored.** Agents see terminals, `.env` files and pasted configuration, so sooner or later one tries to remember a token. The store replaces what it recognises with a placeholder and keeps the rest of the memory:
+
+```
+The release bot pushes tags with [REDACTED:github-token] from the CI runner
+```
+
+Recognised: private key blocks; GitHub, GitLab, Slack, AWS, OpenAI, Anthropic, Stripe, Google, Hugging Face, npm and PyPI tokens; JSON Web Tokens; `Authorization: Bearer` values; passwords inside URLs (`postgres://user:password@host`); and values labelled as secrets (`password=…`, `api_key: …`). The `store` response lists what was removed under `"redacted"`, never the value. Set `MYELIN_SECRET_SCAN` to `reject` to refuse such memories instead, or to `off` to store text as it is.
+
+This catches common accidents. It is not a guarantee: an unusual token format or a password written in a sentence gets through. Still tell your agent not to store secrets ([Agent Instructions](#agent-instructions) does).
+
+**Personal data is not filtered.** Remembering that "Kai owns the search pipeline" is the point of a memory, and names cannot be told from other words reliably. What may be stored about people is for you to decide, especially before sharing a data directory with a team. To remove something, `forget` it by id (`recall` shows ids), or search an export (`myelin export`) to find it.
+
+Memories stored by a version without this check were not scanned.
+
 ---
 
 ## Configuration
@@ -651,6 +669,7 @@ All parameters use environment variables with a `MYELIN_` prefix. Defaults work 
 |-----------|---------|-----------------|
 | `data_dir` | `~/.myelin` | Where all data lives |
 | `agent_id` | *(empty)* | Default namespace for `store`/`recall` tool calls that pass no `agent_id` (empty = shared) |
+| `secret_scan` | `redact` | What `store` does with a credential in the content: `redact` blanks it out, `reject` refuses the memory, `off` stores it as it is. See [Secrets and personal data](#secrets-and-personal-data) |
 | `default_n_results` | `5` | Results returned per recall |
 | `max_memories` | `0` | Hard memory cap; 0 = unlimited. LRU eviction when exceeded |
 | `consolidation_interval` | `50` | Auto-consolidate every N stores (0 = disabled) |

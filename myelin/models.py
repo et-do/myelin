@@ -86,6 +86,9 @@ class Memory(BaseModel):
     # Set by store(overwrite=True) when an existing memory was replaced.
     # Not persisted to storage; only present on the return value of store().
     replaced_id: str | None = Field(default=None, exclude=True)
+    # Kinds of credential that store() blanked out of the content, if any.
+    # Like replaced_id, only present on the return value of store().
+    redacted: list[str] = Field(default_factory=list, exclude=True)
 
 
 class ScoreStep(NamedTuple):

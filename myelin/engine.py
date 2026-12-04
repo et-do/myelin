@@ -206,6 +206,17 @@ class MemoryEngine:
                 "id": None,
                 "reason": f"content exceeds {_MAX_CONTENT_CHARS} char limit",
             }
+        if self.cfg.secret_scan == "reject":
+            from .store.redaction import redact
+
+            kinds = redact(content)[1]
+            if kinds:
+                logger.info("store rejected: credential found (%s)", ", ".join(kinds))
+                return {
+                    "status": "rejected",
+                    "id": None,
+                    "reason": f"contains a credential ({', '.join(kinds)})",
+                }
         metadata = MemoryMetadata(
             project=project or None,
             language=language or None,
@@ -248,6 +259,14 @@ class MemoryEngine:
             result: dict[str, Any] = {"id": memory.id, "status": status, "reason": None}
             if memory.replaced_id:
                 result["replaced"] = memory.replaced_id
+            if memory.redacted:
+                # Say what was blanked out, never the value itself.
+                result["redacted"] = memory.redacted
+                logger.info(
+                    "store blanked out credentials in %s (%s)",
+                    memory.id,
+                    ", ".join(memory.redacted),
+                )
             if chunks_stored > 1:
                 result["chunks"] = chunks_stored
 

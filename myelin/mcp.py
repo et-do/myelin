@@ -153,7 +153,10 @@ def store(
             Malformed input is silently ignored so it never blocks the store.
 
     Returns:
-        JSON with memory ID on success, or rejection reason.
+        JSON with memory ID on success, or rejection reason.  Credentials in
+        the content (API keys, private keys, passwords in URLs) are replaced
+        with ``[REDACTED:<kind>]`` before it is stored; the response then
+        lists the kinds under ``"redacted"``.
     """
     with _track("store"):
         return json.dumps(
