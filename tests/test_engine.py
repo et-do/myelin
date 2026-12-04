@@ -493,6 +493,38 @@ class TestCredentialsAreNotStored:
         assert self.TOKEN not in self._stored_text(engine)
         assert "[REDACTED:github-token]" in self._stored_text(engine)
 
+    def _store_unscanned(self, settings: MyelinSettings) -> None:
+        """Write the note the way a version without the check did."""
+        old = MemoryEngine(settings.model_copy(update={"secret_scan": "off"}))
+        old.store(self.NOTE)
+        old.close()
+
+    def test_credential_stored_by_an_older_version_is_not_recalled(
+        self, engine: MemoryEngine, tmp_settings: MyelinSettings
+    ) -> None:
+        self._store_unscanned(tmp_settings)
+        assert self.TOKEN in self._stored_text(engine)  # it is on disk
+
+        recalled = engine.recall("how does the release bot push tags")
+
+        assert "[REDACTED:github-token]" in recalled[0]["content"]
+        assert self.TOKEN not in json.dumps(recalled)
+
+    def test_debug_recall_does_not_show_it_either(
+        self, engine: MemoryEngine, tmp_settings: MyelinSettings
+    ) -> None:
+        self._store_unscanned(tmp_settings)
+        report = engine.debug_recall("how does the release bot push tags")
+        assert self.TOKEN not in json.dumps(report)
+
+    def test_recall_returns_stored_text_as_it_is_when_the_check_is_off(
+        self, tmp_settings: MyelinSettings
+    ) -> None:
+        self._store_unscanned(tmp_settings)
+        engine = MemoryEngine(tmp_settings.model_copy(update={"secret_scan": "off"}))
+        recalled = engine.recall("how does the release bot push tags")
+        assert self.TOKEN in recalled[0]["content"]
+
     def test_reject_mode_stores_nothing_and_says_why(
         self, tmp_settings: MyelinSettings
     ) -> None:
