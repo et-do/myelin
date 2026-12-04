@@ -24,9 +24,11 @@ uv run python -m benchmarks.regression.run            # full recall gate, ~45 mi
   four times as long; keep both when changing the fixtures.
 - Anything that can change recall results (the recall pipeline, what gets
   stored, embedding/reranker dependencies) must pass the benchmark gate. CI
-  runs the smoke gate on every PR that touches `myelin/`, `benchmarks/` or
-  `uv.lock`, in three parallel jobs, so a local run is only needed while
-  iterating. The production scenario alone is a quick first check; when a
+  runs the smoke gate on every PR that touches `myelin/` or `benchmarks/`,
+  in three parallel jobs, so a local run is only needed while iterating.
+  A PR that only changes `uv.lock` does not get it: run the gate locally
+  when the embedding stack moves. The production scenario alone is a quick
+  first check; when a
   behaviour bug is fixed, add a query for it to
   `benchmarks/production/scenario.py`.
 - `tests/ui/test_graph.py::test_graph_html_served` is flaky under load
@@ -64,8 +66,9 @@ release-please builds the changelog from squash-commit **titles** only.
   `feat:`/`fix:` in it (see CONTRIBUTING.md).
 - Before the maintainer merges a Release PR, compare its changelog with
   `git log <last tag>..main` and say what is missing. The Release PR runs
-  the full regression set ("Release gate"); it must be green on the PR's
-  latest commit, because publishing no longer has a gate of its own.
+  the full regression set (the "Release gate" workflow); its "Regression
+  gate" job must be green on the PR's latest commit, because publishing has
+  no gate of its own.
 - Breaking behaviour: `feat!:` / `fix!:` plus a `BREAKING CHANGE:` footer that
   says what changed and what the user must do. The changelog is the only
   place for per-release notes; the README "Upgrading" section stays

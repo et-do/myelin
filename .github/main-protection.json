@@ -53,9 +53,6 @@
             "context": "Build distribution"
           },
           {
-            "context": "Release gate"
-          },
-          {
             "context": "PR title"
           }
         ]

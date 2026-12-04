@@ -104,33 +104,6 @@ jobs:
           path: dist/
           retention-days: 7
 
-  # ── Release gate ─────────────────────────────────────────────────────────
-  # The release PR (opened and kept up to date by release-please) runs the
-  # full benchmark set, so a release is tested before it is merged and
-  # tagged.  Publishing then only has to build and upload: a tag can no
-  # longer exist on GitHub while PyPI is missing the package.
-  full-regression:
-    name: Full regression
-    if: ${{ github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--') }}
-    needs: [lint]
-    uses: ./.github/workflows/regression.yml
-    with:
-      full: true
-
-  # One check with a fixed name for the branch ruleset.  On every other pull
-  # request it is skipped, which counts as passing.
-  release-gate:
-    name: Release gate
-    needs: [full-regression]
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--') }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: The full regression run must have passed
-        run: |
-          result="${{ needs.full-regression.result }}"
-          echo "Full regression: $result"
-          [[ "$result" == "success" ]]
-
   # ── Security ──────────────────────────────────────────────────────────────
   # Scans dependency changes in PRs for known vulnerabilities (OSV database).
   # Only runs on PRs — there are no new dependency changes on direct pushes.

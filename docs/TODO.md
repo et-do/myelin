@@ -5,8 +5,8 @@ What is in progress, what comes next, and the backlog. Finished work is not list
 ## Where things stand (3 Dec 2026)
 
 - **Released:** 0.6.0 (on PyPI, 3 Dec 2026).
-- **On `main`, not yet released:** the regression gate split over parallel jobs and moved to the release PR (#107); a cross-encoder with no preference no longer decides the ranking (#108); the unit suite in 2 minutes instead of 8 (#110). The release PR for 0.6.1 is open; its first full-gate run in six jobs passed.
-- **Open branches:** `ci/pr-title-check` → `main`: a required check that the PR title is a conventional commit release-please can read.
+- **On `main`, not yet released:** the regression gate split over parallel jobs and moved to the release PR (#107); a cross-encoder with no preference no longer decides the ranking (#108); the unit suite in 2 minutes instead of 8 (#110); the PR-title check (#111); the entity graph is rebuilt at server start and before `myelin graph` (#112). The release PR for 0.6.1 is open.
+- **Open branches:** `ci/release-gate-own-workflow` → `main`: the full gate gets its own workflow, which only runs on the release PR.
 
 ## Next up, in order
 
@@ -21,7 +21,7 @@ One branch and one PR into `main` per item.
    - Lowering the cross-encoder's weight across the board is not the fix: at 0.3 the gate fails (LongMemEval R@1 91.7% → 83.3%, LoCoMo R@10 95.5% → 91.7%).
    - Left to try, each against the full gate: larger guard values; a reranker trained on short passages.
 2. **Entity graph follow-ups.**
-   - Fixed on `fix/stale-entity-graph`: the graph is rebuilt when the server starts and before `myelin graph` draws. The every-50-stores trigger counts from process start, so a server restarted before 50 stores never consolidated; the maintainer's own graph still had every entity typed "auto", as 0.2 wrote them.
+   - Fixed in #112: the graph is rebuilt when the server starts and before `myelin graph` draws. The every-50-stores trigger counts from process start, so a server restarted before 50 stores never consolidated; the maintainer's own graph still had every entity typed "auto", as 0.2 wrote them.
    - Seen in that graph: "VS Code Bridge Mode" becomes `code bridge mode` (the capitalised-name pattern skips the all-caps `VS`), headings such as "Decisions Made" become entities, and `CONTRIBUTING` is not on the marker-word list next to `README` and `CHANGELOG`.
    - Two-letter acronyms are noisy (`VS` from "VS Code"), and multi-word product names are not recognised without the `ner` extra.
    - `myelin stats` could list entities per type, so a question like "why is everything auto" does not need a SQL query.
@@ -51,7 +51,8 @@ One branch and one PR into `main` per item.
 - **Dependabot.** Check the weekly grouped PRs are not too noisy; split the group if a failure is hard to trace.
 - **Schema versioning covers the memory collection only.** When a SQLite store (Hebbian, pins, entity graph) or the gist collection first needs a layout change, version it with `PRAGMA user_version` from the same `migrate()` entry point.
 - **`myelin/ui/graph.html` has no browser test.** Its JavaScript is only checked at string level.
-- **The split regression gate (Dec 2026).** The full set passed on the 0.6.1 release PR in six jobs. On that PR the smaller gate shows three skipped rows, one of them labelled with a raw `${{ matrix.shard }}` expression: expected, it steps aside for the full set and is skipped before its numbering exists. Still to see once: the smaller gate's three jobs on an ordinary PR that touches `myelin/`, and how long each shard takes (to tune the number of jobs).
+- **The split regression gate (Dec 2026).** The full set passed on the 0.6.1 release PR in six jobs. Since `ci/release-gate-own-workflow` it lives in its own workflow that only runs on the release PR, so no other PR shows skipped rows for it. Still to see once: the smaller gate's three jobs on an ordinary PR that touches `myelin/`, and how long each shard takes (to tune the number of jobs).
+- **A newly required check waits on PRs that were already open.** "PR title" became required after the 0.6.1 release PR was opened, so that PR showed "Expected — waiting for status" until its next update. Editing the PR's description triggers the check.
 
 ## Benchmarks and evaluation
 
