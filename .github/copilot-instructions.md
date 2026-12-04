@@ -1,6 +1,12 @@
 # Copilot Instructions
 
-In this repository, use `project="myelin"`.
+These are the instructions for working in this repository. If you are setting
+up Myelin in your own project, use the files in `examples/` instead.
+
+The working rules for this repository are in `CLAUDE.md`. Read and follow
+them.
+
+In this repository, use `project="myelin"` for every memory.
 
 <!-- The section below is the block from the README ("Teaching Your Agent").
      tests/test_agent_instructions.py fails if the two differ. -->

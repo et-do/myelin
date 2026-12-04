@@ -312,11 +312,11 @@ Connecting the MCP server gives your agent the *ability* to store and recall —
 
 Add the block below to the instructions file your tool reads:
 
-| Tool | File |
-|---|---|
-| GitHub Copilot (VS Code) | `.github/copilot-instructions.md` in the project. This repository's own file is an example: [`.github/copilot-instructions.md`](.github/copilot-instructions.md) |
-| Claude Code | `CLAUDE.md` in the project, or `~/.claude/CLAUDE.md` for every project. A ready-made file to copy: [`examples/CLAUDE.md.example`](examples/CLAUDE.md.example) |
-| Other agents | their equivalent (many read `AGENTS.md`) |
+| Tool | File in your project | Ready-made example |
+|---|---|---|
+| Claude Code | `CLAUDE.md` (or `~/.claude/CLAUDE.md` for every project) | [`examples/CLAUDE.md.example`](examples/CLAUDE.md.example) |
+| GitHub Copilot (VS Code) | `.github/copilot-instructions.md` | [`examples/copilot-instructions.md.example`](examples/copilot-instructions.md.example) |
+| Other agents | their equivalent (many read `AGENTS.md`) | use the block below |
 
 The same text works in all of them. Add a line of your own naming the `project` value to use, for example: *In this repository, use `project="myapp"`.*
 

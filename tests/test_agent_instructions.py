@@ -1,14 +1,17 @@
 """The agent instructions in the README and the ones this repository uses.
 
-The README tells people what to paste into their own instructions file, and
-``.github/copilot-instructions.md`` is that advice applied here.  They used to
-be two copies edited separately, and the second one went out of date.
+The README holds the block people paste into their own instructions file.
+``examples/`` has it as ready-made files for other projects, and
+``.github/copilot-instructions.md`` is that advice applied to this repository.
+Separate copies went out of date before, so these tests tie them together.
 """
 
 from __future__ import annotations
 
 import re
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -26,9 +29,15 @@ def test_this_repository_uses_the_block_the_readme_recommends() -> None:
     assert _readme_block() in own
 
 
-def test_the_claude_example_carries_the_same_block() -> None:
-    example = (ROOT / "examples" / "CLAUDE.md.example").read_text(encoding="utf-8")
-    assert _readme_block() in example
+@pytest.mark.parametrize(
+    "example", ["CLAUDE.md.example", "copilot-instructions.md.example"]
+)
+def test_the_examples_for_other_projects_carry_the_same_block(example: str) -> None:
+    text = (ROOT / "examples" / example).read_text(encoding="utf-8")
+    assert _readme_block() in text
+    # An example is for someone else's project: it must not name this one.
+    assert 'project="myapp"' in text
+    assert 'project="myelin"' not in text
 
 
 def test_block_only_names_tools_and_parameters_that_exist() -> None:
