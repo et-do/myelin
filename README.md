@@ -122,7 +122,15 @@ Add Myelin as an MCP server.
 > [!IMPORTANT]
 > **`myelin` not found by VS Code?** MCP hosts launch in a clean environment and may not inherit your shell `$PATH`. Use the full path (e.g. `~/.local/bin/myelin` on Linux/macOS) or switch to `"command": "uvx"` with `"args": ["myelin-mcp", "serve"]` — `uvx` resolves the tool location automatically.
 
-**Claude Desktop** — add the same block to `claude_desktop_config.json`.
+**Claude Code** — one command, in a terminal:
+
+```bash
+claude mcp add --transport stdio --scope user myelin -- myelin serve
+```
+
+`--scope user` makes Myelin available in every project. With `--scope project` the server is written to a `.mcp.json` file in the repository instead, which you can commit to share it with the team; Claude Code asks each person once before using it.
+
+**Claude Desktop** — add the same block as for VS Code to `claude_desktop_config.json`, with `mcpServers` as the top-level key instead of `servers`.
 
 ### Verify
 
@@ -302,46 +310,53 @@ Connecting the MCP server gives your agent the *ability* to store and recall —
 
 ### Agent Instructions
 
-Add a `.github/copilot-instructions.md` (VS Code / Copilot) or equivalent instructions file to your project:
+Add the block below to the instructions file your tool reads:
+
+| Tool | File |
+|---|---|
+| GitHub Copilot (VS Code) | `.github/copilot-instructions.md` in the project |
+| Claude Code | `CLAUDE.md` in the project, or `~/.claude/CLAUDE.md` for every project |
+| Other agents | their equivalent (many read `AGENTS.md`) |
+
+The same text works in all of them. Add a line of your own naming the `project` value to use, for example: *In this repository, use `project="myapp"`.*
 
 ```markdown
 ## Memory
 
-You have access to a long-term memory system (Myelin) via MCP tools.
+You have a long-term memory (Myelin) through MCP tools. It persists across
+sessions and is shared by every AI tool connected to it.
 
-### When to Recall
-- At the START of every task, recall relevant context about the current project,
-  file, or problem domain.
-- Before making architectural decisions, recall past decisions and their rationale.
-- When debugging, recall similar past issues and their resolutions.
+### Recall
+- At the start of a task, `recall` what is known about the project and the
+  problem. Ask in plain words ("how do we handle auth tokens") and pass
+  `project`.
+- Recall again before an architectural decision, and whenever the user refers
+  to earlier work ("like last time", "what did we decide").
+- Time phrases work in the query: "yesterday", "last week", "3 days ago".
+- A result marked `pinned` is standing context the user chose to always
+  include.
 
-### When to Store
-- After making significant decisions — record WHAT was decided and WHY.
-- After resolving non-trivial bugs — record the symptoms, root cause, and fix.
-- When discovering project conventions, patterns, or gotchas.
-- After completing a meaningful feature — summarize the approach and trade-offs.
+### Store
+- Store decisions with their reason, the root cause of non-trivial bugs,
+  conventions and gotchas you discover, and preferences the user states.
+- One fact or decision per memory, written so it makes sense on its own:
+  "We sign JWTs with RS256 so the gateway can verify without the signing
+  secret", not "We use JWT".
+- Always pass `project`. Add `scope` for the area ("auth", "database") and
+  `tags` for cross-cutting topics. Leave `memory_type` unset unless you are
+  sure; it is inferred.
+- A `rejected` result means the content was too short or is already known.
+  Carry on.
+- When a fact changes, store the new version with `overwrite=true`. If the
+  old version still comes back in a recall, `forget` it by id.
 
-### How to Store Effectively
-- Always include `project` metadata (e.g., project="myapp").
-- Use `scope` to organize by domain (e.g., scope="auth", scope="database").
-- Use `tags` for cross-cutting concerns (e.g., tags="performance,optimization").
-- Use `memory_type` when it's clear: "semantic" for decisions/facts,
-  "procedural" for how-to, "episodic" for events, "prospective" for plans.
-- Be specific. "We use JWT RS256 because asymmetric keys let the API gateway
-  verify without the signing secret" is better than "We use JWT."
-
-### Maintenance
-- After extended sessions (10+ stores), run `consolidate` to build the
-  [semantic network](#consolidation-offline) — it improves recall by linking related entities.
-- [Consolidation](#consolidation-offline) runs when the server starts and on every 50th store,
-  but running it manually after a burst of activity gives immediate benefit.
-- Periodically run `decay_sweep` to prune stale memories (90+ days idle,
-  <2 accesses).
-
-### What NOT to Store
-- Trivial or ephemeral information (typo fixes, one-off commands).
-- Exact code blocks — store the reasoning, not the implementation.
-- Anything sensitive (secrets, credentials, PII).
+### Do not
+- Store secrets, credentials or personal data.
+- Store code, or anything the repository and its git history already record.
+  Store the reasoning.
+- Store trivia: typo fixes, one-off commands, a summary of the conversation.
+- Call `forget`, `decay_sweep`, `pin_memory` or `unpin_memory` unless the
+  user asks. The server maintains itself.
 ```
 
 ### Tips for Effective Memory
