@@ -111,6 +111,11 @@ def test_several_kinds_are_listed_once_each_in_order_found() -> None:
     assert redact(text)[1] == ["aws-access-key", "url-password"]
 
 
-def test_already_redacted_text_is_stable() -> None:
-    once, _ = redact("password=" + "Tr0ub4dor&3" + " and ghp_" + "a" * 36)
+@pytest.mark.parametrize(("kind", "text"), CREDENTIALS)
+def test_redacted_text_scans_clean(kind: str, text: str) -> None:
+    """A placeholder must never be taken for a credential itself.
+
+    Otherwise `myelin scan` keeps reporting a memory it has already cleaned.
+    """
+    once, _ = redact(text)
     assert redact(once) == (once, [])

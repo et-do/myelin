@@ -177,6 +177,40 @@ def cmd_decay(_args: argparse.Namespace, engine: MemoryEngine) -> None:
         print("No stale memories found.")
 
 
+def cmd_scan(args: argparse.Namespace, engine: MemoryEngine) -> None:
+    """List stored memories that contain credentials; --redact blanks them out.
+
+    Exits with status 1 when credentials are found and left in place, so the
+    command can guard a commit or an export of the data directory.
+    """
+    report = engine.scan_credentials(fix=args.redact)
+    found = report["found"]
+    if args.json:
+        print(json.dumps(report, indent=2))
+    elif not found:
+        print(f"Scanned {report['scanned']} memories. No credentials found.")
+    else:
+        print(
+            f"Scanned {report['scanned']} memories. "
+            f"Credentials found in {len(found)} place(s):\n"
+        )
+        for f in found:
+            project = f["project"] or "-"
+            print(f"  {f['id']}  {f['where']:<8} {project:<16} {', '.join(f['kinds'])}")
+        print()
+        if report["fixed"]:
+            print("Blanked out in place. The memories keep their ids, dates and pins.")
+            print(
+                "Rotate these credentials all the same: they were on disk in plain "
+                "text, and deleted text can remain inside the database files."
+            )
+        else:
+            print("Run `myelin scan --redact` to blank them out.")
+            print("Whatever is listed here is on disk in plain text: rotate it.")
+    if found and not report["fixed"]:
+        sys.exit(1)
+
+
 def cmd_serve(_args: argparse.Namespace, _engine: MemoryEngine) -> None:
     from .mcp import main as serve_main
 
@@ -611,6 +645,18 @@ def main() -> None:
     sub.add_parser("serve", help="Run MCP server")
     sub.add_parser("consolidate", help="Replay memories into semantic network")
 
+    p_scan = sub.add_parser(
+        "scan", help="Find credentials (tokens, keys, passwords) in stored memories"
+    )
+    p_scan.add_argument(
+        "--redact",
+        action="store_true",
+        help="Blank the credentials out in place instead of only listing them",
+    )
+    p_scan.add_argument(
+        "--json", action="store_true", help="Output raw JSON instead of formatted text"
+    )
+
     p_graph = sub.add_parser(
         "graph", help="Serve interactive entity graph in the browser"
     )
@@ -804,6 +850,7 @@ def main() -> None:
         "decay": cmd_decay,
         "serve": cmd_serve,
         "consolidate": cmd_consolidate,
+        "scan": cmd_scan,
         "graph": cmd_graph,
         "export": cmd_export,
         "import": cmd_import,

@@ -65,7 +65,7 @@ _PATTERNS: list[tuple[str, re.Pattern[str], int]] = [
     # scheme://user:password@host — only the password is blanked out.
     (
         "url-password",
-        re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s/:@]+:([^\s/@]{3,})@"),
+        re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s/:@]+:(?!\[REDACTED:)([^\s/@]{3,})@"),
         1,
     ),
 ]

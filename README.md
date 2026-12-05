@@ -516,6 +516,7 @@ myelin stats        # KPI dashboard: counts, types, age, Hebbian links
 myelin serve        # Start MCP server (stdio)
 myelin decay        # Prune stale memories
 myelin consolidate  # Replay episodes into semantic network
+myelin scan         # Find credentials in stored memories (--redact blanks them out)
 myelin export out.json      # Export all memories to JSON
 myelin import out.json      # Import memories from JSON
 myelin export-md ./exports/ # Export memories as Markdown files with YAML frontmatter
@@ -655,7 +656,14 @@ This catches common accidents. It is not a guarantee: an unusual token format or
 
 **Personal data is not filtered.** Remembering that "Kai owns the search pipeline" is the point of a memory, and names cannot be told from other words reliably. What may be stored about people is for you to decide, especially before sharing a data directory with a team. To remove something, `forget` it by id (`recall` shows ids), or search an export (`myelin export`) to find it.
 
-Memories stored by a version without this check were not scanned.
+**What is already stored.** Memories written by a version without this check, or while it was switched off, are not changed by an upgrade. Recall blanks credentials out of what it returns, so they no longer reach your agent, and `myelin scan` deals with what is on disk:
+
+```bash
+myelin scan            # lists affected memories and the kind of credential; exits 1 if any
+myelin scan --redact   # blanks them out in place
+```
+
+A redacted memory keeps its id, dates, access count and pins; its text, its summary and the keywords derived from it are rewritten. The command never prints a credential. Rotate whatever it reports: the value was on disk in plain text, and deleted text can remain inside the database files. `myelin scan` is also worth running before you commit or share a data directory.
 
 ---
 
