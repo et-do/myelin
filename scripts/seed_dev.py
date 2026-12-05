@@ -1,6 +1,9 @@
-"""Seed the dev-container database with rich data for UI visualisation.
+"""Fill a demo data directory, ~/.myelin-demo, with data for the graph UI.
 
 Run with:  uv run python scripts/seed_dev.py
+
+The data is invented, so it goes into a directory of its own and never into
+one that real work is recalled from.
 """
 
 # ruff: noqa: E501  — seed data strings intentionally exceed line length
@@ -13,7 +16,7 @@ from pathlib import Path
 # Make sure the local package is importable
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from myelin.config import settings
+from myelin.config import MyelinSettings
 from myelin.engine import MemoryEngine
 from myelin.models import MemoryMetadata
 from myelin.store.hippocampus import Hippocampus
@@ -24,14 +27,15 @@ from myelin.ui.serve import build_memories_and_stats
 # Config
 # ---------------------------------------------------------------------------
 
-DATA_DIR = settings.data_dir
+cfg = MyelinSettings(data_dir=Path.home() / ".myelin-demo")
+DATA_DIR = cfg.data_dir
 print(f"Seeding into: {DATA_DIR}")
 
 # ---------------------------------------------------------------------------
 # 1.  Memories — stored via Hippocampus (handles ChromaDB + extracts entities)
 # ---------------------------------------------------------------------------
 
-hc = Hippocampus()
+hc = Hippocampus(cfg=cfg)
 
 MEMORIES = [
     # ── myelin project ──────────────────────────────────────────────────────
@@ -260,7 +264,7 @@ for i, m in enumerate(MEMORIES):
 # 2.  Semantic network — explicit entity graph with varied types + weights
 # ---------------------------------------------------------------------------
 
-net = SemanticNetwork(db_path=DATA_DIR / "neocortex.db")
+net = SemanticNetwork(db_path=DATA_DIR / "neocortex.db", cfg=cfg)
 
 # People
 PEOPLE = ["alice", "bob", "charlie", "diana", "eve", "frank"]
@@ -460,8 +464,8 @@ g = net.get_graph()
 print("\nDone!")
 print(f"  Graph: {len(g['nodes'])} nodes, {len(g['edges'])} edges")
 
-_, stats = build_memories_and_stats(MemoryEngine().memories())
+_, stats = build_memories_and_stats(MemoryEngine(cfg).memories())
 print(f"  Memories: {stats['total']} total")
 print(f"  By project: {stats['by_project']}")
 print(f"  By type:    {stats['by_type']}")
-print("\nRun:  uv run myelin graph --port 8766 --no-open")
+print(f"\nRun:  MYELIN_DATA_DIR={DATA_DIR} uv run myelin graph --port 8766 --no-open")

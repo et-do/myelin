@@ -152,6 +152,8 @@ People run Myelin against data directories created by earlier releases, so a cha
 
 The repository's `.mcp.json` gives Claude Code a `myelin` server that runs your checkout (`uv run myelin serve`) on a separate data directory, `~/.myelin-dev`. The server runs the code as it was when it started, so reconnect it (`/mcp`) after changing code or switching branches.
 
+In the dev container, `myelin` in a terminal is this checkout: `uv sync` installs it into `.venv` in editable mode, its version is the one in `pyproject.toml`, and the container puts `.venv/bin` on the `PATH`. `MYELIN_DATA_DIR` is set to `~/.myelin-dev` there, so `myelin status`, `myelin stats` or `myelin graph` show the store the repository's server writes to. `myelin status` prints the directory it read (`data_dir`) and `myelin --version` the version, which is how to tell one installation from another. The Myelin you installed on your own machine is separate, with its own `~/.myelin`; the container cannot see it.
+
 Claude Code's shared configuration for this repository lives in `.claude/`: `CLAUDE.md` holds the working rules, and `settings.json` lets the routine checks (`uv run ruff`, `mypy`, `pytest`, read-only `git`) run without a prompt, refuses `git push` (the maintainer pushes) and refuses to read `.env` files. Your own overrides go in `.claude/settings.local.json`, which is git-ignored.
 
 Claude Code does not use a server that a repository defines until you approve it yourself; a repository cannot approve its own. The `claude` command asks the first time you start it in the folder. In the VS Code extension, approve it in your personal settings for this project, `.claude/settings.local.json` (git-ignored), and reload the window (`Ctrl+Shift+P` → `Developer: Reload Window`):

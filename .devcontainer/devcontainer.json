@@ -19,10 +19,16 @@
         "CLAUDE_CONFIG_DIR": "/home/vscode/.claude"
     },
     "postCreateCommand": "sudo chown vscode:vscode .venv /home/vscode/.claude /home/vscode/.myelin-dev && UV_LINK_MODE=copy uv sync --extra dev && uv run pre-commit install",
-    // Forward host OPENAI_API_KEY into the container (used by benchmark evaluation)
+    // HF_TOKEN and OPENAI_API_KEY come from the host (the benchmarks use them).
+    // PATH puts the checkout's own commands first, so `myelin`, `pytest` and
+    // `ruff` in a terminal are the ones `uv sync` installed into .venv.
+    // MYELIN_DATA_DIR makes `myelin` in a terminal read the same store as the
+    // repo's MCP server (.mcp.json) instead of a second one in ~/.myelin.
     "remoteEnv": {
         "HF_TOKEN": "${localEnv:HF_TOKEN}",
-        "OPENAI_API_KEY": "${localEnv:OPENAI_API_KEY}"
+        "OPENAI_API_KEY": "${localEnv:OPENAI_API_KEY}",
+        "PATH": "${containerWorkspaceFolder}/.venv/bin:${containerEnv:PATH}",
+        "MYELIN_DATA_DIR": "/home/vscode/.myelin-dev"
     },
     "customizations": {
         "vscode": {

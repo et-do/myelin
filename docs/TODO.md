@@ -8,9 +8,10 @@ What is in progress, what comes next, and the backlog. Finished work is not list
 - **On `main`, not yet released (the release PR reads 0.7.0):**
   - Credentials: `store` blanks them out (#117, breaking), recall no longer returns ones stored earlier (#119), `myelin scan [--redact]` finds and rewrites what is on disk (#118).
   - Recall: a cross-encoder with no preference no longer decides the ranking (#108); the entity graph is rebuilt at server start and before `myelin graph` (#112).
-  - Docs: agent instructions and examples for Copilot and Claude Code (#115); README images show on PyPI (#121).
+  - Backup: `myelin backup <folder>` copies a data directory while clients keep running (#124).
+  - Docs: agent instructions and examples for Copilot and Claude Code (#115); README images show on PyPI (#121); when Claude Code starts a server (#123, #125).
   - Not in the release notes: the regression gate split over parallel jobs (#107) with its own release workflow (#114); the unit suite in 2 minutes (#110); the PR-title check (#111); the repo's own MCP server for Claude Code (#113) with shared settings under `.claude/` (#120); contributor docs (#116).
-- **Open branches:** `docs/mcp-reload-window` (pushed: a window reload gives an open conversation a new server) and `feat/backup-command` (`myelin backup <folder>`, with this plan update).
+- **Open branches:** `fix/mcp-plain-results` (tool results as plain JSON) and `chore/devcontainer-cli` (the container's terminal runs this checkout on `~/.myelin-dev`; this plan update).
 
 ## Next up, in order
 
@@ -28,11 +29,23 @@ One branch and one PR into `main` per item.
      - Tests with two real processes; the benchmark gate must be unchanged.
    - With it: `myelin status` should report a directory that is already damaged (records without vectors), a command should re-embed those records (their text is still in the database), and the README should say what sharing a directory means until the fix is released.
    - The probe scripts were scratch files and are not in the repository; the three measurements above are the tests to write first.
-2. **Secrets and personal data: what is left.** Credentials are handled on the way in, on the way out and on disk (#117, #118, #119). Measured on 31M characters of benchmark conversations and this repository's docs: no false positives, and five real credentials found in the public benchmark data.
+2. **A sweep before more features.** Read-only review first, findings listed here, then one PR per change. A `refactor:` must leave recall results identical (compare every result and score for the production scenario's queries before and after).
+   - Layout and naming. Known so far:
+     - `Neocortex` is the cross-encoder (`recall/reranker.py`, settings `neocortex_*`), while `store/neocortex.py` is the entity graph (`SemanticNetwork`): one name, two things.
+     - `HebbianTracker` owns a database file but lives in `recall/activation.py`; `store/` also holds text processing that stores nothing (`amygdala`, `chunking`, `entorhinal`, `prefrontal`, `redaction`, `consolidation`).
+     - `store/hippocampus.py` has 1,329 lines and `cli.py` 994.
+     - `lock.py` is unused (item 1 needs a lock across processes and may settle it); `background.py` holds one class; `scripts/` holds one file.
+     - The package sits at the repository root. Decide between that and a `src/` layout once, and write down why.
+     - The brain-region names are the product's vocabulary. Decide whether every module keeps one or whether helpers get plain names; `docs/architecture.md` should carry the mapping either way.
+   - The MCP surface: tool annotations (`readOnlyHint`, `destructiveHint`) and `isError` on rejections, both in the backlog below; `"reason": null` in every store result.
+   - The README has about 800 lines. Decide what moves to `docs/`.
+   - The backlog below has 43 unscheduled entries. Delete the ones nobody will build.
+   - Items 6 (recall constants) and 8 (CI hardening) are part of this sweep.
+3. **Secrets and personal data: what is left.** Credentials are handled on the way in, on the way out and on disk (#117, #118, #119). Measured on 31M characters of benchmark conversations and this repository's docs: no false positives, and five real credentials found in the public benchmark data.
    - Known limits: a credential cut in two by a chunk boundary is not recognised; `tags`, `source`, `scope` and relations asserted by hand are not scanned; exports are written as stored, so scan before exporting; text that was overwritten can remain inside the SQLite files.
    - Optional patterns for personal data (email addresses, phone numbers, card numbers), off by default and switched on per deployment. Not names: they cannot be detected reliably, and remembering who owns what is the product working. Decided 4 Dec 2026: credentials are the tool's job by default, personal data is the deployer's decision.
    - ChromaDB's `anonymized_telemetry` setting defaults to on. In 1.5.9 its sender is an empty function, so nothing is sent, but Myelin should switch the setting off explicitly so a ChromaDB upgrade cannot change that. Careful: two clients on one path with different settings raise an error, and the tests open their own clients.
-3. **Paraphrased questions about short notes.** The production scenario scores 70% top-1 / 90% top-5 on them (60% / 80% before `fix/reranker-noise`); every other behaviour is 100%.
+4. **Paraphrased questions about short notes.** The production scenario scores 70% top-1 / 90% top-5 on them (60% / 80% before `fix/reranker-noise`); every other behaviour is 100%.
    - Fixed on `fix/reranker-noise`: when the cross-encoder scores every candidate as unrelated, its scores differ only by noise, and recall used to stretch that noise to the full 0-1 range and give it 60% of the final score. With `neocortex_min_spread` (default 8) a spread smaller than that is no longer stretched. The guard acts on half of the scenario's recalls but on 1 of 24 LongMemEval and 43 of 327 LoCoMo recalls, and the gate's LongMemEval and LoCoMo scores are unchanged.
    - Three questions still miss:
      - "how do I undo a bad production release": the right memory is now second (was sixth). The embedding search has it first by a small margin, and a one-point difference in cross-encoder score still tips it. It would take a guard near 16, which touches about 60% of the benchmark recalls; untested.
@@ -40,20 +53,20 @@ One branch and one PR into `main` per item.
      - "what happens when someone hammers the sign-in form": neither model connects it with "five attempts per minute". Known miss.
    - Lowering the cross-encoder's weight across the board is not the fix: at 0.3 the gate fails (LongMemEval R@1 91.7% → 83.3%, LoCoMo R@10 95.5% → 91.7%).
    - Left to try, each against the full gate: larger guard values; a reranker trained on short passages.
-4. **Entity graph follow-ups.**
+5. **Entity graph follow-ups.**
    - Fixed in #112: the graph is rebuilt when the server starts and before `myelin graph` draws. The every-50-stores trigger counts from process start, so a server restarted before 50 stores never consolidated; the maintainer's own graph still had every entity typed "auto", as 0.2 wrote them.
    - Seen in that graph: "VS Code Bridge Mode" becomes `code bridge mode` (the capitalised-name pattern skips the all-caps `VS`), headings such as "Decisions Made" become entities, and `CONTRIBUTING` is not on the marker-word list next to `README` and `CHANGELOG`.
    - Two-letter acronyms are noisy (`VS` from "VS Code"), and multi-word product names are not recognised without the `ner` extra.
    - `myelin stats` could list entities per type, so a question like "why is everything auto" does not need a SQL query.
-5. **Recall internals.**
+6. **Recall internals.**
    - Done: the engine class (#102), recall split into named stages (#105), and the per-stage score record on `feat/debug-recall-steps`.
-   - Left: name the inline constants as settings (`n * 3`, `min_weight=0.3`, `alpha * 0.5`, `0.1 * r_boost`, `top_n=5` / `top_n=8`), behaviour-preserving with the gate unchanged. The remaining reranker work (item 3) can be read off `debug-recall`: the "cross-encoder blend" line is where a correct short memory loses its lead.
+   - Left: name the inline constants as settings (`n * 3`, `min_weight=0.3`, `alpha * 0.5`, `0.1 * r_boost`, `top_n=5` / `top_n=8`), behaviour-preserving with the gate unchanged. The remaining reranker work (item 4) can be read off `debug-recall`: the "cross-encoder blend" line is where a correct short memory loses its lead.
    - To check a recall refactor in 3 minutes instead of 45: dump every result and score for the production scenario's queries before and after, and compare the files. Worth turning into a script under `benchmarks/` when it is needed a third time.
    - Recall holds one lock for the whole pipeline, so overlapping recalls queue.
-6. **`feat/memory-provenance`.**
+7. **`feat/memory-provenance`.**
    - Fill `source` from the MCP handshake's client name when the caller passes none.
    - `myelin reassign --source <client> | --from-agent <id> --to-agent <id>`: metadata-only move between namespaces.
-7. **`ci/hardening`** (each its own small PR).
+8. **`ci/hardening`** (each its own small PR).
    - Test matrix for Python 3.11 / 3.12 / 3.13 (CI runs 3.13 only).
    - Coverage floor; mypy in pre-commit; type-check `benchmarks/`; unclosed-SQLite `ResourceWarning`s.
    - Optional: a lowest-allowed-versions job.
@@ -88,7 +101,7 @@ One branch and one PR into `main` per item.
 - [ ] The working copy is still on the Windows drive (slow file access from the container). Move it to the WSL filesystem: fresh clone, copy `.env` and benchmark data across.
 - [ ] Delete local leftovers: `.claude-backup/` and the old stash on `feat/core-unit-tests`. (`dist/`, 299 MB of builds from April 2026, was removed on 5 Dec 2026.)
 - [x] The repo's own `myelin` server (`.mcp.json`) works in Claude Code since 5 Dec 2026: approved in `.claude/settings.local.json`, and a new conversation stored and recalled a memory through it. A conversation that was already open picks it up after `Developer: Reload Window` (confirmed the same day). The "Start" link VS Code shows inside `.mcp.json` belongs to VS Code's own agent feature and fails with "session runtime has not been created"; it is not needed.
-- [ ] Rebuild the dev container once so `~/.myelin-dev` becomes a volume that survives later rebuilds.
+- [ ] Rebuild the dev container once: `~/.myelin-dev` becomes a volume that survives later rebuilds, and a terminal gets `myelin` on its `PATH` with `MYELIN_DATA_DIR` set to that directory. The container's old `~/.myelin` (a scratch store from early CLI runs) can be deleted then.
 
 ---
 
