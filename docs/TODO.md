@@ -69,7 +69,7 @@ One branch and one PR into `main` per item.
 ## Housekeeping on the maintainer's machine
 
 - [ ] The working copy is still on the Windows drive (slow file access from the container). Move it to the WSL filesystem: fresh clone, copy `.env` and benchmark data across.
-- [ ] Delete local leftovers: `.claude-backup/`, `dist/`, and the old stash on `feat/core-unit-tests`.
+- [ ] Delete local leftovers: `.claude-backup/` and the old stash on `feat/core-unit-tests`. (`dist/`, 299 MB of builds from April 2026, was removed on 5 Dec 2026.)
 - [ ] The repo's own `myelin` server (`.mcp.json`) is defined but not yet approved on the maintainer's machine, so Claude does not have its tools. The VS Code extension shows no prompt for it: approve it in `.claude/settings.local.json` (see CONTRIBUTING, "Trying your changes through a real client"), start a new conversation and check that `/mcp` lists it. Not yet confirmed to work that way in the extension. Then rebuild the dev container once so `~/.myelin-dev` becomes a volume that survives later rebuilds.
 
 ---
