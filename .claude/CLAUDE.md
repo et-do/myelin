@@ -125,6 +125,9 @@ while they are being changed.
   causes when one is done. A wrong or odd result is a finding: say so, and
   when it is a ranking problem add a query for it to
   `benchmarks/production/scenario.py`.
+- Its tools (`mcp__myelin__*`) exist only in conversations started after the
+  maintainer approved the server. If they are missing, say so; do not work
+  around it.
 - It runs the code as it was when the server started. After changing store
   or recall behaviour, or switching branches, reconnect it (`/mcp`) before
   judging the change through the tools.

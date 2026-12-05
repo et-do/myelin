@@ -162,6 +162,10 @@ Claude Code does not use a server that a repository defines until you approve it
 }
 ```
 
+The server starts by itself when a conversation starts; there is nothing to start by hand. A conversation that was already open when you approved the server does not get it, so start a new one and check that `/mcp` lists `myelin`.
+
+VS Code shows a "Start" link and a warning under `${HOME}` inside `.mcp.json`. Both come from VS Code's own MCP support for Copilot, which reads the same file. Its Start fails with "Cannot start an MCP server before the session runtime has been created" unless a Copilot agent chat is running, and its checker does not know the `${HOME}` syntax, which Claude Code expands. Neither affects Claude Code.
+
 Keep it on that directory. Code from a checkout may carry a migration that is not released yet, and it should never open the data directory your installed Myelin uses (`~/.myelin`).
 
 For GitHub Copilot in VS Code, create `.vscode/mcp.json` with the same command and a scratch directory of your own (any path that is not `~/.myelin`):
