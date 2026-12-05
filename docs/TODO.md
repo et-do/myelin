@@ -1,6 +1,6 @@
 # Myelin — plan
 
-What is in progress, what comes next, and the backlog. Finished work is not listed here: see `CHANGELOG.md` for what shipped and `git log` for the rest. Working rules live in `CLAUDE.md` and `CONTRIBUTING.md`.
+What is in progress, what comes next, and the backlog. Finished work is not listed here: see `CHANGELOG.md` for what shipped and `git log` for the rest. Working rules live in `.claude/CLAUDE.md` and `CONTRIBUTING.md`.
 
 ## Where things stand (3 Dec 2026)
 
@@ -69,8 +69,8 @@ One branch and one PR into `main` per item.
 ## Housekeeping on the maintainer's machine
 
 - [ ] The working copy is still on the Windows drive (slow file access from the container). Move it to the WSL filesystem: fresh clone, copy `.env` and benchmark data across.
-- [ ] Delete local leftovers: `.claude-backup/`, `dist/`, and the old stash on `feat/core-unit-tests`.
-- [ ] After `chore/dogfood-mcp-server` is merged: approve the `myelin` server when Claude Code asks, and rebuild the dev container once so `~/.myelin-dev` becomes a volume that survives later rebuilds.
+- [ ] Delete local leftovers: `.claude-backup/` and the old stash on `feat/core-unit-tests`. (`dist/`, 299 MB of builds from April 2026, was removed on 5 Dec 2026.)
+- [ ] The repo's own `myelin` server (`.mcp.json`) is defined but not yet approved on the maintainer's machine, so Claude does not have its tools. The VS Code extension shows no prompt for it: approve it in `.claude/settings.local.json` (see CONTRIBUTING, "Trying your changes through a real client"), start a new conversation and check that `/mcp` lists it. Not yet confirmed to work that way in the extension. Then rebuild the dev container once so `~/.myelin-dev` becomes a volume that survives later rebuilds.
 
 ---
 

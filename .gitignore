@@ -196,3 +196,8 @@ chroma.sqlite3
 
 # Local backup of Claude Code state (sessions, memory) — never commit
 .claude-backup/
+
+# Claude Code: personal settings and instructions (approvals, local notes).
+# CLAUDE.md and .mcp.json are shared and stay tracked.
+.claude/settings.local.json
+CLAUDE.local.md

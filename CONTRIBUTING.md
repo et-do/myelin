@@ -66,7 +66,7 @@ We use [Conventional Commits](https://www.conventionalcommits.org/) to drive aut
 | `docs:` | Documentation that users read (README, `docs/architecture.md`) | **yes** — Documentation | patch |
 | `deps:` | Dependency change worth announcing | **yes** — Dependencies | patch |
 | `revert:` | Reverting a commit | **yes** — Reverts | patch |
-| `chore:` | Maintenance, tooling, `docs/TODO.md`, `CLAUDE.md`, this file | no | — |
+| `chore:` | Maintenance, tooling, `docs/TODO.md`, `.claude/CLAUDE.md`, this file | no | — |
 | `ci:` | CI/CD changes | no | — |
 | `test:` | Adding or updating tests | no | — |
 | `build:` | Build system changes | no | — |
@@ -150,7 +150,17 @@ People run Myelin against data directories created by earlier releases, so a cha
 
 ## Trying your changes through a real client
 
-The repository's `.mcp.json` gives Claude Code a `myelin` server that runs your checkout (`uv run myelin serve`) on a separate data directory, `~/.myelin-dev`. Claude Code asks once before it uses a server defined by a repository. The server runs the code as it was when it started, so reconnect it (`/mcp`) after changing code or switching branches.
+The repository's `.mcp.json` gives Claude Code a `myelin` server that runs your checkout (`uv run myelin serve`) on a separate data directory, `~/.myelin-dev`. The server runs the code as it was when it started, so reconnect it (`/mcp`) after changing code or switching branches.
+
+Claude Code's shared configuration for this repository lives in `.claude/`: `CLAUDE.md` holds the working rules, and `settings.json` lets the routine checks (`uv run ruff`, `mypy`, `pytest`, read-only `git`) run without a prompt, refuses `git push` (the maintainer pushes) and refuses to read `.env` files. Your own overrides go in `.claude/settings.local.json`, which is git-ignored.
+
+Claude Code does not use a server that a repository defines until you approve it yourself; a repository cannot approve its own. The `claude` command asks the first time you start it in the folder. In the VS Code extension, approve it in your personal settings for this project, `.claude/settings.local.json` (git-ignored), and start a new conversation:
+
+```json
+{
+  "enabledMcpjsonServers": ["myelin"]
+}
+```
 
 Keep it on that directory. Code from a checkout may carry a migration that is not released yet, and it should never open the data directory your installed Myelin uses (`~/.myelin`).
 

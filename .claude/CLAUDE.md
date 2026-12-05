@@ -37,7 +37,8 @@ uv run python -m benchmarks.regression.run            # full recall gate, ~45 mi
 
 ## Git and PRs
 
-- The maintainer pushes, opens PRs and merges. Commit locally; do not push.
+- The maintainer pushes, opens PRs and merges. Commit locally; do not push
+  (`.claude/settings.json` denies `git push`).
   State the exact git commands for their side.
 - Branch from local `main` (or a local branch), never from `origin/...`.
   Check `git branch -vv` shows no upstream before the first push.
@@ -54,7 +55,7 @@ release-please builds the changelog from squash-commit **titles** only.
 - `feat`, `fix`, `perf`, `refactor`, `docs`, `deps` and `revert` titles are
   listed in the release notes, and any one of them makes a release pending.
   `chore`, `ci`, `test`, `build` and `style` are not listed. So `docs:` is for
-  documentation users read; changes to `docs/TODO.md`, `CLAUDE.md` or
+  documentation users read; changes to `docs/TODO.md`, this file or
   `CONTRIBUTING.md` alone are `chore:`.
 - Stacked branches: prefer merging bottom-up into `main` one PR at a time
   (replay the next branch onto `main` after each squash:
