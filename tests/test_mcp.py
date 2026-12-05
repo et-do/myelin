@@ -51,6 +51,23 @@ class TestTools:
         assert server._engine._hippocampus is None
 
 
+class TestResultsArePlainJson:
+    """The MCP SDK sends a tool's string result a second time, wrapped as
+    ``{"result": "<the string>"}``, unless the tool opts out.  Clients that
+    show or read that field got JSON inside a JSON string."""
+
+    def test_no_tool_declares_the_wrapped_result(self) -> None:
+        tools = anyio.run(server.mcp.list_tools)
+        assert len(tools) >= 11
+        assert [t.name for t in tools if t.output_schema is not None] == []
+
+    def test_a_result_is_one_json_document(self) -> None:
+        result = anyio.run(server.mcp.call_tool, "health", {})
+        assert result.structured_content is None
+        assert [block.type for block in result.content] == ["text"]
+        assert json.loads(result.content[0].text)["status"] == "ok"
+
+
 class TestConfigure:
     def test_replaces_the_engine_and_closes_the_old_one(
         self, tmp_settings: MyelinSettings
