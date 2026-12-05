@@ -41,11 +41,21 @@ def _anchors(path: Path) -> set[str]:
     return found
 
 
+# Files of this repository linked by full URL.  The README shows on PyPI too,
+# where a relative image path leads nowhere, so its images use these.
+_RAW_FILE = re.compile(r"https://raw\.githubusercontent\.com/[^/]+/[^/]+/main/(.+)")
+
+
 def _links(path: Path) -> list[str]:
     text = re.sub(r"```.*?```", "", path.read_text(encoding="utf-8"), flags=re.DOTALL)
     targets = re.findall(r"\]\(([^)\s]+)\)", text)
     targets += re.findall(r'(?:href|src)="([^"]+)"', text)
     return [t for t in targets if not t.startswith(("http://", "https://", "mailto:"))]
+
+
+def _raw_file_links(path: Path) -> list[str]:
+    text = path.read_text(encoding="utf-8")
+    return [m.group(1) for m in _RAW_FILE.finditer(text)]
 
 
 @pytest.mark.parametrize("doc", DOCS)
@@ -60,3 +70,17 @@ def test_relative_links_and_anchors_resolve(doc: str) -> None:
         elif anchor and dest.suffix == ".md" and anchor not in _anchors(dest):
             broken.append(f"{target} (no such heading)")
     assert not broken, f"{doc}: {broken}"
+
+
+def test_readme_images_exist_and_would_show_on_pypi() -> None:
+    """PyPI renders the README but does not host the repository's files."""
+    readme = ROOT / "README.md"
+    relative_images = re.findall(
+        r'<img[^>]+src="(?!https?://)([^"]+)"', readme.read_text()
+    )
+    assert relative_images == [], "PyPI cannot resolve these image paths"
+
+    linked = [m.split('"')[0] for m in _raw_file_links(readme)]
+    assert linked, "expected the README to link its images by full URL"
+    missing = [path for path in linked if not (ROOT / path).exists()]
+    assert missing == [], f"linked files that do not exist: {missing}"

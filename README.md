@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="img/myelin.png" alt="Myelin" width="200"/>
+  <img src="https://raw.githubusercontent.com/et-do/myelin/main/docs/img/myelin.png" alt="Myelin" width="200"/>
 
   <h1>Myelin</h1>
 
@@ -138,17 +138,17 @@ claude mcp add --transport stdio --scope user myelin -- myelin serve
 2. Open **Output** panel (`Ctrl+Shift+U`) → **MCP: myelin** — you should see the server start and discover tools:
 
 <p align="center">
-  <img src="img/vscode-mcp-output.png" alt="MCP output showing the Myelin server starting and discovering its tools" width="700"/>
+  <img src="https://raw.githubusercontent.com/et-do/myelin/main/docs/img/vscode-mcp-output.png" alt="MCP output showing the Myelin server starting and discovering its tools" width="700"/>
 </p>
 
 3. Click **Configure Tools** (filter icon in Chat input bar) to verify Myelin's tools are listed:
 
 <p align="center">
-  <img src="img/vscode-configure-tools.png" alt="Configure Tools button in VS Code Chat" width="400"/>
+  <img src="https://raw.githubusercontent.com/et-do/myelin/main/docs/img/vscode-configure-tools.png" alt="Configure Tools button in VS Code Chat" width="400"/>
 </p>
 
 <p align="center">
-  <img src="img/vscode-myelin-tools.png" alt="Myelin tools listed in VS Code Configure Tools" width="600"/>
+  <img src="https://raw.githubusercontent.com/et-do/myelin/main/docs/img/vscode-myelin-tools.png" alt="Myelin tools listed in VS Code Configure Tools" width="600"/>
 </p>
 
 4. Ask your agent: *"Check myelin status"* — it should call the `status` tool and return memory counts.
