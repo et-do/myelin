@@ -2,22 +2,28 @@
 
 What is in progress, what comes next, and the backlog. Finished work is not listed here: see `CHANGELOG.md` for what shipped and `git log` for the rest. Working rules live in `.claude/CLAUDE.md` and `CONTRIBUTING.md`.
 
-## Where things stand (3 Dec 2026)
+## Where things stand (5 Dec 2026)
 
 - **Released:** 0.6.0 (on PyPI, 3 Dec 2026).
-- **On `main`, not yet released (the release PR now reads 0.7.0):** the regression gate split over parallel jobs (#107) with its own release workflow (#114); a cross-encoder with no preference no longer decides the ranking (#108); the unit suite in 2 minutes (#110); the PR-title check (#111); the entity graph rebuilt at server start and before `myelin graph` (#112); the repo's own MCP server for Claude Code (#113); agent instructions and examples (#115, #116); credentials blanked out before a memory is stored (#117, breaking).
-- **Open branches, independent of each other:** `fix/scrub-credentials-in-recall` → `main`: recall no longer returns credentials stored by earlier versions. `feat/scan-stored-credentials` → `main`: `myelin scan` lists stored memories that contain credentials and `--redact` rewrites them in place.
+- **On `main`, not yet released (the release PR reads 0.7.0):**
+  - Credentials: `store` blanks them out (#117, breaking), recall no longer returns ones stored earlier (#119), `myelin scan [--redact]` finds and rewrites what is on disk (#118).
+  - Recall: a cross-encoder with no preference no longer decides the ranking (#108); the entity graph is rebuilt at server start and before `myelin graph` (#112).
+  - Docs: agent instructions and examples for Copilot and Claude Code (#115); README images show on PyPI (#121).
+  - Not in the release notes: the regression gate split over parallel jobs (#107) with its own release workflow (#114); the unit suite in 2 minutes (#110); the PR-title check (#111); the repo's own MCP server for Claude Code (#113) with shared settings under `.claude/` (#120); contributor docs (#116).
+- **Open branches:** none besides this plan update.
 
 ## Next up, in order
 
 One branch and one PR into `main` per item.
 
-1. **Secrets and personal data.**
-   - Done: `store` blanks out credentials before the text is embedded or written (#117); `MYELIN_SECRET_SCAN` = `redact` (default), `reject` or `off`. Measured on 31M characters of benchmark conversations and this repository's docs: no false positives, and five real credentials found in the public benchmark data.
-   - On the two open branches: recall scrubs what it returns, and `myelin scan [--redact]` finds and rewrites what is already stored (memories, session summaries, the topic keywords derived from them; the entity graph is rebuilt). Known limits: a credential cut in two by a chunk boundary is not recognised; `tags`, `source`, `scope` and relations asserted by hand are not scanned; exports are written as stored, so scan before exporting; text that was overwritten can remain inside the SQLite files.
-   - Then, optional: patterns for personal data (email addresses, phone numbers, card numbers), off by default and switched on per deployment. Not names: they cannot be detected reliably, and remembering who owns what is the product working. Decided 4 Dec 2026: credentials are the tool's job by default, personal data is the deployer's decision.
-   - Related: ChromaDB's `anonymized_telemetry` setting defaults to on. In 1.5.9 its sender is an empty function, so nothing is sent, but Myelin should switch the setting off explicitly so a ChromaDB upgrade cannot change that. Careful: two clients on one path with different settings raise an error, and the tests open their own clients.
-2. **Paraphrased questions about short notes.** The production scenario scores 70% top-1 / 90% top-5 on them (60% / 80% before `fix/reranker-noise`); every other behaviour is 100%.
+1. **`myelin backup <dest>`.** One command for the README's "back up first" step, which today means stopping every client and copying the folder by hand.
+   - SQLite `.backup()` gives a consistent copy of the three stores; ChromaDB's files have to be copied while nothing writes to them.
+   - Decided (Dec 2026): no automatic backup and no yes/no prompt when upgrading. Installing a new version runs none of our code; the first thing to open the data afterwards is usually an editor's MCP server, which has no terminal to ask on; and migrations are additive, idempotent and change metadata only, so an interrupted one is simply run again. Revisit when a migration first has to rewrite or delete stored values, or a ChromaDB major changes its on-disk format: that step should then take its own snapshot before it runs.
+2. **Secrets and personal data: what is left.** Credentials are handled on the way in, on the way out and on disk (#117, #118, #119). Measured on 31M characters of benchmark conversations and this repository's docs: no false positives, and five real credentials found in the public benchmark data.
+   - Known limits: a credential cut in two by a chunk boundary is not recognised; `tags`, `source`, `scope` and relations asserted by hand are not scanned; exports are written as stored, so scan before exporting; text that was overwritten can remain inside the SQLite files.
+   - Optional patterns for personal data (email addresses, phone numbers, card numbers), off by default and switched on per deployment. Not names: they cannot be detected reliably, and remembering who owns what is the product working. Decided 4 Dec 2026: credentials are the tool's job by default, personal data is the deployer's decision.
+   - ChromaDB's `anonymized_telemetry` setting defaults to on. In 1.5.9 its sender is an empty function, so nothing is sent, but Myelin should switch the setting off explicitly so a ChromaDB upgrade cannot change that. Careful: two clients on one path with different settings raise an error, and the tests open their own clients.
+3. **Paraphrased questions about short notes.** The production scenario scores 70% top-1 / 90% top-5 on them (60% / 80% before `fix/reranker-noise`); every other behaviour is 100%.
    - Fixed on `fix/reranker-noise`: when the cross-encoder scores every candidate as unrelated, its scores differ only by noise, and recall used to stretch that noise to the full 0-1 range and give it 60% of the final score. With `neocortex_min_spread` (default 8) a spread smaller than that is no longer stretched. The guard acts on half of the scenario's recalls but on 1 of 24 LongMemEval and 43 of 327 LoCoMo recalls, and the gate's LongMemEval and LoCoMo scores are unchanged.
    - Three questions still miss:
      - "how do I undo a bad production release": the right memory is now second (was sixth). The embedding search has it first by a small margin, and a one-point difference in cross-encoder score still tips it. It would take a guard near 16, which touches about 60% of the benchmark recalls; untested.
@@ -25,20 +31,20 @@ One branch and one PR into `main` per item.
      - "what happens when someone hammers the sign-in form": neither model connects it with "five attempts per minute". Known miss.
    - Lowering the cross-encoder's weight across the board is not the fix: at 0.3 the gate fails (LongMemEval R@1 91.7% → 83.3%, LoCoMo R@10 95.5% → 91.7%).
    - Left to try, each against the full gate: larger guard values; a reranker trained on short passages.
-3. **Entity graph follow-ups.**
+4. **Entity graph follow-ups.**
    - Fixed in #112: the graph is rebuilt when the server starts and before `myelin graph` draws. The every-50-stores trigger counts from process start, so a server restarted before 50 stores never consolidated; the maintainer's own graph still had every entity typed "auto", as 0.2 wrote them.
    - Seen in that graph: "VS Code Bridge Mode" becomes `code bridge mode` (the capitalised-name pattern skips the all-caps `VS`), headings such as "Decisions Made" become entities, and `CONTRIBUTING` is not on the marker-word list next to `README` and `CHANGELOG`.
    - Two-letter acronyms are noisy (`VS` from "VS Code"), and multi-word product names are not recognised without the `ner` extra.
    - `myelin stats` could list entities per type, so a question like "why is everything auto" does not need a SQL query.
-4. **Recall internals.**
+5. **Recall internals.**
    - Done: the engine class (#102), recall split into named stages (#105), and the per-stage score record on `feat/debug-recall-steps`.
-   - Left: name the inline constants as settings (`n * 3`, `min_weight=0.3`, `alpha * 0.5`, `0.1 * r_boost`, `top_n=5` / `top_n=8`), behaviour-preserving with the gate unchanged. The remaining reranker work (item 2) can be read off `debug-recall`: the "cross-encoder blend" line is where a correct short memory loses its lead.
+   - Left: name the inline constants as settings (`n * 3`, `min_weight=0.3`, `alpha * 0.5`, `0.1 * r_boost`, `top_n=5` / `top_n=8`), behaviour-preserving with the gate unchanged. The remaining reranker work (item 3) can be read off `debug-recall`: the "cross-encoder blend" line is where a correct short memory loses its lead.
    - To check a recall refactor in 3 minutes instead of 45: dump every result and score for the production scenario's queries before and after, and compare the files. Worth turning into a script under `benchmarks/` when it is needed a third time.
    - Recall holds one lock for the whole pipeline, so overlapping recalls queue.
-5. **`feat/memory-provenance`.**
+6. **`feat/memory-provenance`.**
    - Fill `source` from the MCP handshake's client name when the caller passes none.
    - `myelin reassign --source <client> | --from-agent <id> --to-agent <id>`: metadata-only move between namespaces.
-6. **`ci/hardening`** (each its own small PR).
+7. **`ci/hardening`** (each its own small PR).
    - Test matrix for Python 3.11 / 3.12 / 3.13 (CI runs 3.13 only).
    - Coverage floor; mypy in pre-commit; type-check `benchmarks/`; unclosed-SQLite `ResourceWarning`s.
    - Optional: a lowest-allowed-versions job.
@@ -70,7 +76,8 @@ One branch and one PR into `main` per item.
 
 - [ ] The working copy is still on the Windows drive (slow file access from the container). Move it to the WSL filesystem: fresh clone, copy `.env` and benchmark data across.
 - [ ] Delete local leftovers: `.claude-backup/` and the old stash on `feat/core-unit-tests`. (`dist/`, 299 MB of builds from April 2026, was removed on 5 Dec 2026.)
-- [ ] The repo's own `myelin` server (`.mcp.json`) is defined but not yet approved on the maintainer's machine, so Claude does not have its tools. The VS Code extension shows no prompt for it: approve it in `.claude/settings.local.json` (see CONTRIBUTING, "Trying your changes through a real client"), start a new conversation and check that `/mcp` lists it. Not yet confirmed to work that way in the extension. Then rebuild the dev container once so `~/.myelin-dev` becomes a volume that survives later rebuilds.
+- [x] The repo's own `myelin` server (`.mcp.json`) works in Claude Code since 5 Dec 2026: approved in `.claude/settings.local.json`, and a new conversation stored and recalled a memory through it. A conversation that was already open does not pick it up. The "Start" link VS Code shows inside `.mcp.json` belongs to VS Code's own agent feature and fails with "session runtime has not been created"; it is not needed.
+- [ ] Rebuild the dev container once so `~/.myelin-dev` becomes a volume that survives later rebuilds.
 
 ---
 
@@ -128,8 +135,6 @@ There is no worker today: an unused `BackgroundWorker` class was removed in Dece
 ### Data management
 - [ ] Export/import round-trip fidelity — `myelin import` re-stores content, so access counts, timestamps, pins and the entity graph are lost (project, scope, type, tags and `agent_id` survive)
 - [ ] `myelin export` writes each record's keys in whatever order ChromaDB returns them, which changes between runs; sort them so two exports of the same data are byte-identical
-- [ ] `myelin backup <dest>`: one command for the README's "back up first" step, which today means stopping every client and copying the folder by hand. SQLite `.backup()` gives a consistent copy of the three stores; ChromaDB's files have to be copied while nothing writes to them.
-- Decided (Dec 2026): no automatic backup and no yes/no prompt when upgrading. Installing a new version runs none of our code; the first thing to open the data afterwards is usually an editor's MCP server, which has no terminal to ask on; and migrations are additive, idempotent and change metadata only, so an interrupted one is simply run again. Revisit when a migration first has to rewrite or delete stored values, or a ChromaDB major changes its on-disk format: that step should then take its own snapshot before it runs.
 - [ ] Memory versioning — keep history when a preference is overwritten
 
 ### Benchmark parity (benchmark ↔ production code paths)
