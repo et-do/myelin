@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -943,6 +944,115 @@ class TestTemporalRecallForOrdinaryMemories:
 
         results = engine.recall("what did we decide about search yesterday")
         assert results[0]["id"] == old["id"]
+
+
+class TestBackup:
+    STAGING = "The staging database is restored from the nightly snapshot at 04:00 UTC"
+    CACHE = "Search results are cached in Redis for ten minutes"
+
+    @staticmethod
+    def _open(cfg: MyelinSettings, data_dir: Path) -> MemoryEngine:
+        return MemoryEngine(cfg.model_copy(update={"data_dir": data_dir}))
+
+    def test_the_copy_is_a_working_data_directory(
+        self, engine: MemoryEngine, tmp_settings: MyelinSettings, tmp_path: Path
+    ) -> None:
+        staging = engine.store(self.STAGING, project="ops")
+        engine.store(self.CACHE, project="search")
+        engine.pin(staging["id"], label="ops")
+        engine.recall("when is staging restored")
+
+        report = engine.backup(tmp_path / "backup")
+
+        assert report["destination"] == str(tmp_path / "backup")
+        copy = self._open(tmp_settings, tmp_path / "backup")
+        try:
+            status = copy.status()
+            assert status["memory_count"] == 2
+            assert status["pinned_count"] == 1
+            assert status["schema_version"] == status["schema_version_supported"]
+            top = copy.recall("when is staging restored")[0]
+            assert top["id"] == staging["id"]
+            assert top["content"] == self.STAGING
+            assert top["pinned"] is True
+            assert top["access_count"] >= 1  # the recall before the backup
+        finally:
+            copy.close()
+
+    def test_the_original_carries_on_and_the_copy_does_not_follow_it(
+        self, engine: MemoryEngine, tmp_settings: MyelinSettings, tmp_path: Path
+    ) -> None:
+        engine.store(self.STAGING)
+        engine.backup(tmp_path / "backup")
+        engine.store(self.CACHE)
+
+        assert engine.status()["memory_count"] == 2
+        copy = self._open(tmp_settings, tmp_path / "backup")
+        try:
+            assert copy.status()["memory_count"] == 1
+        finally:
+            copy.close()
+
+    def test_this_engines_own_stores_wait_for_the_backup(
+        self,
+        engine: MemoryEngine,
+        tmp_settings: MyelinSettings,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Inside one process the database lock does not keep the engine's
+        own ChromaDB client out, so the engine has to."""
+        from myelin.backup import backup_data_dir
+
+        engine.store(self.STAGING)
+        late = threading.Thread(target=engine.store, args=(self.CACHE,))
+        still_waiting: list[bool] = []
+
+        def backup_with_a_store_arriving(data_dir: Path, dest: Path) -> object:
+            late.start()
+            late.join(timeout=0.5)
+            still_waiting.append(late.is_alive())
+            return backup_data_dir(data_dir, dest)
+
+        monkeypatch.setattr(
+            "myelin.engine.backup_data_dir", backup_with_a_store_arriving
+        )
+        engine.backup(tmp_path / "backup")
+        late.join(timeout=60)
+
+        assert still_waiting == [True]
+        assert engine.status()["memory_count"] == 2
+        copy = self._open(tmp_settings, tmp_path / "backup")
+        try:
+            assert copy.status()["memory_count"] == 1
+        finally:
+            copy.close()
+
+    def test_a_backup_alone_opens_no_store(
+        self, engine: MemoryEngine, tmp_settings: MyelinSettings, tmp_path: Path
+    ) -> None:
+        """`myelin backup` copies files; it loads neither ChromaDB nor a model."""
+        import subprocess
+        import sys
+
+        engine.store(self.STAGING)
+        engine.close()
+        code = (
+            "import sys\n"
+            "from pathlib import Path\n"
+            "from myelin.config import MyelinSettings\n"
+            "from myelin.engine import MemoryEngine\n"
+            f"cfg = MyelinSettings(data_dir=Path({str(tmp_settings.data_dir)!r}))\n"
+            f"MemoryEngine(cfg).backup(Path({str(tmp_path / 'backup')!r}))\n"
+            "heavy = {'torch', 'sentence_transformers', 'chromadb'}\n"
+            "heavy &= set(sys.modules)\n"
+            "sys.exit(f'loaded: {sorted(heavy)}' if heavy else 0)\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, check=False
+        )
+        assert result.returncode == 0, result.stderr[-500:]
+        assert (tmp_path / "backup" / "chroma" / "chroma.sqlite3").is_file()
 
 
 class TestModelsLoadOnFirstUse:

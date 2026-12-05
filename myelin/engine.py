@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .background import DecayTimer
+from .backup import backup_data_dir
 from .config import MyelinSettings, settings
 from .models import MemoryMetadata, RecallResult, ScoreStep
 from .recall import HebbianTracker, find_lru, find_stale
@@ -599,6 +600,28 @@ class MemoryEngine:
             ", blanked out" if fix and found else "",
         )
         return {"scanned": hc.count(), "found": found, "fixed": bool(fix and found)}
+
+    def backup(self, dest: Path | str) -> dict[str, Any]:
+        """Copy the data directory to the new directory *dest*.
+
+        Other processes can keep using the data directory: their recalls
+        and stores wait while the vector index is copied.  The copy is a
+        complete data directory; restore it by putting it in place of the
+        original while no client is running.  Raises
+        :class:`myelin.backup.BackupError` when no backup could be made.
+
+        If this engine has its store open, its own operations wait as well.
+        Do not call this while another engine in the same process is
+        working on the same directory: the write lock that keeps other
+        processes out does not hold between two database libraries inside
+        one process.
+        """
+        with self._init_lock:
+            hippocampus = self._hippocampus
+        if hippocampus is None:
+            return backup_data_dir(self.cfg.data_dir, Path(dest))
+        with hippocampus.paused():
+            return backup_data_dir(self.cfg.data_dir, Path(dest))
 
     def consolidate(self) -> dict[str, Any]:
         """Replay episodic memories into the semantic network (CLS)."""

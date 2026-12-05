@@ -873,6 +873,13 @@ class Hippocampus:
         with self._lock:
             return int(self._collection.count())
 
+    def paused(self) -> threading.RLock:
+        """Hold this (``with store.paused():``) to keep the store off ChromaDB.
+
+        Every operation of this store waits until it is released.
+        """
+        return self._lock
+
     @property
     def schema_version(self) -> int:
         """Schema version of the data on disk (see ``store.migrations``)."""

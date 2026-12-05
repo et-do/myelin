@@ -66,6 +66,46 @@ class TestCmdImport:
         assert len(engine.recall("nightly reindex job", agent_id="ci-bot")) == 1
 
 
+class TestCmdBackup:
+    def test_backs_up_and_says_how_to_restore(
+        self,
+        engine: MemoryEngine,
+        tmp_settings: MyelinSettings,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        engine.store("The release branch is cut on the first Monday of the month")
+        engine.close()
+        dest = tmp_path / "backup"
+
+        with patch("sys.argv", ["myelin", "backup", str(dest)]):
+            main()
+
+        out = capsys.readouterr().out
+        assert f"to {dest}" in out
+        assert f"in place of {tmp_settings.data_dir}" in out
+        assert (dest / "chroma" / "chroma.sqlite3").is_file()
+
+    def test_a_destination_in_use_exits_one_and_is_left_alone(
+        self, engine: MemoryEngine, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        engine.store("The release branch is cut on the first Monday of the month")
+        engine.close()
+        dest = tmp_path / "backup"
+        dest.mkdir()
+        (dest / "last-week.txt").write_text("keep me")
+
+        with (
+            patch("sys.argv", ["myelin", "backup", str(dest)]),
+            pytest.raises(SystemExit) as stop,
+        ):
+            main()
+
+        assert stop.value.code == 1
+        assert "No backup was made" in capsys.readouterr().err
+        assert [p.name for p in dest.iterdir()] == ["last-week.txt"]
+
+
 class TestCmdScan:
     TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
 
