@@ -374,7 +374,7 @@ sessions and is shared by every AI tool connected to it.
 - **Pin critical context.** Use `pin_memory` for things every session should know (system architecture, active conventions, team preferences). Pinned memories are prepended to every recall result via the [Thalamus overlay](#post-recall).
 - **Consolidation looks after itself.** It runs when the server starts, on every 50th store and before `myelin graph` draws; `myelin consolidate` runs it on demand. It builds the [semantic network](#consolidation-offline) — entity relationships that improve recall quality over time.
 - **Run decay periodically.** `myelin decay` prunes memories that haven't been accessed in 90+ days with fewer than 2 accesses. Keeps the memory clean without manual curation.
-- **Export before major changes.** `myelin export backup.json` creates a full backup you can restore with `myelin import`.
+- **Back up before major changes.** `myelin backup <folder>` copies the whole data directory while your editors keep running; see [Backup](#backup).
 
 ---
 
@@ -522,6 +522,7 @@ myelin serve        # Start MCP server (stdio)
 myelin decay        # Prune stale memories
 myelin consolidate  # Replay episodes into semantic network
 myelin scan         # Find credentials in stored memories (--redact blanks them out)
+myelin backup ~/myelin-backup  # Copy the whole data directory; clients may keep running
 myelin export out.json      # Export all memories to JSON
 myelin import out.json      # Import memories from JSON
 myelin export-md ./exports/ # Export memories as Markdown files with YAML frontmatter
@@ -755,7 +756,7 @@ Bug fixes only. Upgrade and carry on.
 While Myelin is pre-1.0, the middle number is the major version: a `0.X.0` release may change behaviour or the data layout.
 
 1. Read the **⚠ BREAKING CHANGES** entries in the [changelog](CHANGELOG.md) for every release you are skipping. Each one says what changed and what to do.
-2. Back up your data directory (see [Backup](#backup)).
+2. Back up your data directory: `myelin backup <folder>` (see [Backup](#backup)). If the release you have installed does not know that command yet, upgrade first and run it before you restart your editor: it opens no store, so nothing is migrated before the copy is made.
 3. Upgrade, then run `myelin status`: `schema_version` should equal `schema_version_supported`.
 
 ### Data migrations
@@ -774,7 +775,15 @@ If a data directory was written by a newer release than the one running, Myelin 
 
 ### Backup
 
-Stop the server and copy the data directory (`~/.myelin` unless `MYELIN_DATA_DIR` is set). That copy is a complete backup: restore it by copying it back.
+```bash
+myelin backup ~/myelin-backup-2026-12-05
+```
+
+copies the whole data directory (`~/.myelin` unless `MYELIN_DATA_DIR` is set) into a new folder, which must not exist yet or be empty. Editors and agents can keep running: a recall or store that arrives while the vector index is being copied waits for it, a fraction of a second for a few thousand memories.
+
+The folder is a complete data directory. To restore it, stop every client and put it in place of the data directory.
+
+Copying the data directory by hand is only safe while no client is running, because a client may write to the files while they are being copied.
 
 `myelin export backup.json` followed by `myelin import backup.json` is a portable alternative for moving memories between machines or into a fresh directory. It re-embeds the content and keeps project, scope, type, tags and `agent_id`, but not access counts, timestamps, pins or the entity graph.
 

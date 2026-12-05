@@ -9,6 +9,7 @@ import sys
 from typing import Any
 
 from . import __version__
+from .backup import BackupError
 from .config import settings
 from .engine import MemoryEngine
 from .log import setup_logging, suppress_noisy_loggers
@@ -209,6 +210,31 @@ def cmd_scan(args: argparse.Namespace, engine: MemoryEngine) -> None:
             print("Whatever is listed here is on disk in plain text: rotate it.")
     if found and not report["fixed"]:
         sys.exit(1)
+
+
+def _human_size(n: float) -> str:
+    for unit in ("bytes", "KB", "MB"):
+        if n < 1024:
+            return f"{n:.0f} {unit}" if unit == "bytes" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} GB"
+
+
+def cmd_backup(args: argparse.Namespace, engine: MemoryEngine) -> None:
+    """Copy the data directory to a new folder; clients may keep running."""
+    try:
+        report = engine.backup(args.dest)
+    except BackupError as exc:
+        print(f"No backup was made: {exc}.", file=sys.stderr)
+        sys.exit(1)
+    print(
+        f"Backed up {report['files']} files ({_human_size(report['bytes'])}) "
+        f"to {report['destination']} in {report['seconds']} s."
+    )
+    print(
+        "To restore: stop every client, then put this folder in place of "
+        f"{engine.cfg.data_dir}."
+    )
 
 
 def cmd_serve(_args: argparse.Namespace, _engine: MemoryEngine) -> None:
@@ -657,6 +683,11 @@ def main() -> None:
         "--json", action="store_true", help="Output raw JSON instead of formatted text"
     )
 
+    p_backup = sub.add_parser(
+        "backup", help="Copy the data directory to a new folder, clients running or not"
+    )
+    p_backup.add_argument("dest", help="Folder to create; must not exist or be empty")
+
     p_graph = sub.add_parser(
         "graph", help="Serve interactive entity graph in the browser"
     )
@@ -852,6 +883,7 @@ def main() -> None:
         "consolidate": cmd_consolidate,
         "scan": cmd_scan,
         "graph": cmd_graph,
+        "backup": cmd_backup,
         "export": cmd_export,
         "import": cmd_import,
         "export-md": cmd_export_md,

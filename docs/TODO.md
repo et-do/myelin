@@ -10,15 +10,24 @@ What is in progress, what comes next, and the backlog. Finished work is not list
   - Recall: a cross-encoder with no preference no longer decides the ranking (#108); the entity graph is rebuilt at server start and before `myelin graph` (#112).
   - Docs: agent instructions and examples for Copilot and Claude Code (#115); README images show on PyPI (#121).
   - Not in the release notes: the regression gate split over parallel jobs (#107) with its own release workflow (#114); the unit suite in 2 minutes (#110); the PR-title check (#111); the repo's own MCP server for Claude Code (#113) with shared settings under `.claude/` (#120); contributor docs (#116).
-- **Open branches:** none besides this plan update.
+- **Open branches:** `docs/mcp-reload-window` (pushed: a window reload gives an open conversation a new server) and `feat/backup-command` (`myelin backup <folder>`, with this plan update).
 
 ## Next up, in order
 
 One branch and one PR into `main` per item.
 
-1. **`myelin backup <dest>`.** One command for the README's "back up first" step, which today means stopping every client and copying the folder by hand.
-   - SQLite `.backup()` gives a consistent copy of the three stores; ChromaDB's files have to be copied while nothing writes to them.
-   - Decided (Dec 2026): no automatic backup and no yes/no prompt when upgrading. Installing a new version runs none of our code; the first thing to open the data afterwards is usually an editor's MCP server, which has no terminal to ask on; and migrations are additive, idempotent and change metadata only, so an interrupted one is simply run again. Revisit when a migration first has to rewrite or delete stored values, or a ChromaDB major changes its on-disk format: that step should then take its own snapshot before it runs.
+1. **Two processes on one data directory do not see each other's memories, and can lose vectors.** Found on 5 Dec 2026 while testing `myelin backup`; every release has it. Each ChromaDB client loads the vector index into memory once, never looks at what other processes add, and saves its own copy over the files on disk after every 1000 records it wrote itself.
+   - Measured with ChromaDB 1.5.9:
+     - A process that stays open finds 0 of 90 records another process wrote; a freshly started one finds 90 of 90. Its count is right, its search is not.
+     - With two Myelin engines, the one that stayed open raised `Error finding id` on its next recall after the other stored one memory.
+     - Two processes writing 1,400 records each in turns left a directory where the database lists 2,800 records and reading their vectors fails: each saved its index over the other's and the shared log had been trimmed. With 120 records in total nothing was lost, because a restart replays the log.
+   - At risk: two editors or two windows on the default `~/.myelin` (each starts its own server), a CLI `import` or `ingest` while a server runs, the shared directory the README offers to teams, and this repository's own server (one per Claude Code conversation).
+   - Fix to build on `fix/shared-data-directory`:
+     - Before each operation, notice that another process has written (SQLite's `PRAGMA data_version` on ChromaDB's database) and reopen the ChromaDB client.
+     - Hold a lock across processes from that check to the end of each write, so no process saves an index that lacks another's records.
+     - Tests with two real processes; the benchmark gate must be unchanged.
+   - With it: `myelin status` should report a directory that is already damaged (records without vectors), a command should re-embed those records (their text is still in the database), and the README should say what sharing a directory means until the fix is released.
+   - The probe scripts were scratch files and are not in the repository; the three measurements above are the tests to write first.
 2. **Secrets and personal data: what is left.** Credentials are handled on the way in, on the way out and on disk (#117, #118, #119). Measured on 31M characters of benchmark conversations and this repository's docs: no false positives, and five real credentials found in the public benchmark data.
    - Known limits: a credential cut in two by a chunk boundary is not recognised; `tags`, `source`, `scope` and relations asserted by hand are not scanned; exports are written as stored, so scan before exporting; text that was overwritten can remain inside the SQLite files.
    - Optional patterns for personal data (email addresses, phone numbers, card numbers), off by default and switched on per deployment. Not names: they cannot be detected reliably, and remembering who owns what is the product working. Decided 4 Dec 2026: credentials are the tool's job by default, personal data is the deployer's decision.
@@ -51,6 +60,8 @@ One branch and one PR into `main` per item.
 
 ## Things to keep an eye on
 
+- **No automatic backup before an upgrade (decided Dec 2026).** `myelin backup <folder>` is the manual step. Nothing asks or copies by itself: installing a new version runs none of our code, the first thing to open the data afterwards is usually an editor's MCP server with no terminal to ask on, and migrations are additive, idempotent and change metadata only, so an interrupted one is simply run again. Revisit when a migration first has to rewrite or delete stored values, or a ChromaDB major changes its on-disk format: that step should then take its own snapshot before it runs.
+- **How `myelin backup` stays consistent.** It holds the write lock of ChromaDB's database while it copies the index files, and copies them again if they changed meanwhile. That rests on ChromaDB saving its index files before it records the save in its database (traced with 1.5.9; 833 backups taken while another process wrote all opened complete). Re-check the order when ChromaDB's major version changes.
 - **`myelin/lock.py` (`DataDirLock`) is not used by the package.** Its docstring offers it to callers who want sole ownership of a data directory during a bulk import. Decide whether that is a supported utility (then document it in the README) or dead code (then delete it and `tests/test_lock.py`).
 - **ChromaDB advisories.** Four open advisories with no patched release (GHSA-f4j7-r4q5-qw2c, GHSA-36p7-vc44-83pf, GHSA-2wm9-hf6c-p5cr, GHSA-xph7-9rjv-w5fr) are allow-listed in `ci.yml` because they are in ChromaDB's HTTP server and Myelin only uses the embedded client. Drop each entry when ChromaDB ships a fix; never add a server or `HttpClient` code path without revisiting.
 - **Timezones.** A memory's day is the local day on the machine that stored it. A data directory shared across timezones therefore mixes local days; fine for one person, approximate for a distributed team.
