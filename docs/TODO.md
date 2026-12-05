@@ -87,7 +87,7 @@ One branch and one PR into `main` per item.
 
 - [ ] The working copy is still on the Windows drive (slow file access from the container). Move it to the WSL filesystem: fresh clone, copy `.env` and benchmark data across.
 - [ ] Delete local leftovers: `.claude-backup/` and the old stash on `feat/core-unit-tests`. (`dist/`, 299 MB of builds from April 2026, was removed on 5 Dec 2026.)
-- [x] The repo's own `myelin` server (`.mcp.json`) works in Claude Code since 5 Dec 2026: approved in `.claude/settings.local.json`, and a new conversation stored and recalled a memory through it. A conversation that was already open does not pick it up. The "Start" link VS Code shows inside `.mcp.json` belongs to VS Code's own agent feature and fails with "session runtime has not been created"; it is not needed.
+- [x] The repo's own `myelin` server (`.mcp.json`) works in Claude Code since 5 Dec 2026: approved in `.claude/settings.local.json`, and a new conversation stored and recalled a memory through it. A conversation that was already open picks it up after `Developer: Reload Window` (confirmed the same day). The "Start" link VS Code shows inside `.mcp.json` belongs to VS Code's own agent feature and fails with "session runtime has not been created"; it is not needed.
 - [ ] Rebuild the dev container once so `~/.myelin-dev` becomes a volume that survives later rebuilds.
 
 ---

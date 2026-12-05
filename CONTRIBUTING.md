@@ -154,7 +154,7 @@ The repository's `.mcp.json` gives Claude Code a `myelin` server that runs your 
 
 Claude Code's shared configuration for this repository lives in `.claude/`: `CLAUDE.md` holds the working rules, and `settings.json` lets the routine checks (`uv run ruff`, `mypy`, `pytest`, read-only `git`) run without a prompt, refuses `git push` (the maintainer pushes) and refuses to read `.env` files. Your own overrides go in `.claude/settings.local.json`, which is git-ignored.
 
-Claude Code does not use a server that a repository defines until you approve it yourself; a repository cannot approve its own. The `claude` command asks the first time you start it in the folder. In the VS Code extension, approve it in your personal settings for this project, `.claude/settings.local.json` (git-ignored), and start a new conversation:
+Claude Code does not use a server that a repository defines until you approve it yourself; a repository cannot approve its own. The `claude` command asks the first time you start it in the folder. In the VS Code extension, approve it in your personal settings for this project, `.claude/settings.local.json` (git-ignored), and reload the window (`Ctrl+Shift+P` → `Developer: Reload Window`):
 
 ```json
 {
@@ -162,7 +162,7 @@ Claude Code does not use a server that a repository defines until you approve it
 }
 ```
 
-The server starts by itself when a conversation starts; there is nothing to start by hand. A conversation that was already open when you approved the server does not get it, so start a new one and check that `/mcp` lists `myelin`.
+The server starts by itself when a conversation starts; there is nothing to start by hand. A conversation that was already open when you approved the server gets it once the window has been reloaded; a new conversation gets it straight away. Check that `/mcp` lists `myelin`.
 
 VS Code shows a "Start" link and a warning under `${HOME}` inside `.mcp.json`. Both come from VS Code's own MCP support for Copilot, which reads the same file. Its Start fails with "Cannot start an MCP server before the session runtime has been created" unless a Copilot agent chat is running, and its checker does not know the `${HOME}` syntax, which Claude Code expands. Neither affects Claude Code.
 

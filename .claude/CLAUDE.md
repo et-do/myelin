@@ -44,6 +44,7 @@ uv run python -m benchmarks.regression.run            # full recall gate, ~45 mi
   Check `git branch -vv` shows no upstream before the first push.
 - Conventional commits. PRs are squash-merged and the PR title becomes the
   commit message.
+- A commit message is one sentence, two at most: the subject line, no body.
 
 ## Changelog — one PR into main per changelog entry
 
@@ -125,8 +126,9 @@ while they are being changed.
   causes when one is done. A wrong or odd result is a finding: say so, and
   when it is a ranking problem add a query for it to
   `benchmarks/production/scenario.py`.
-- Its tools (`mcp__myelin__*`) exist only in conversations started after the
-  maintainer approved the server. If they are missing, say so; do not work
+- Its tools (`mcp__myelin__*`) are loaded when Claude Code starts. If they
+  are missing, say so and ask the maintainer to reload the VS Code window
+  (`Developer: Reload Window`), which keeps the conversation; do not work
   around it.
 - It runs the code as it was when the server started. After changing store
   or recall behaviour, or switching branches, reconnect it (`/mcp`) before
