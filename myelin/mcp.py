@@ -114,9 +114,14 @@ def _track(operation: str) -> Iterator[None]:
 # ------------------------------------------------------------------
 # Tools
 # ------------------------------------------------------------------
+#
+# Every tool returns one JSON document as text.  ``structured_output=False``
+# keeps the MCP SDK from also sending that text wrapped as
+# ``{"result": "<the text>"}``: clients that show or read that field got
+# JSON inside a JSON string, every quote escaped.
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def store(
     content: str,
     project: str = "",
@@ -175,7 +180,7 @@ def store(
         )
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def recall(
     query: str,
     n_results: int = 5,
@@ -227,7 +232,7 @@ def recall(
         )
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def forget(memory_id: str) -> str:
     """Remove a specific memory by ID.
 
@@ -241,7 +246,7 @@ def forget(memory_id: str) -> str:
         return json.dumps(_engine.forget(memory_id))
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def pin_memory(memory_id: str, priority: int = 1, label: str = "") -> str:
     """Pin a memory so it is always included in recall results.
 
@@ -260,7 +265,7 @@ def pin_memory(memory_id: str, priority: int = 1, label: str = "") -> str:
         return json.dumps(_engine.pin(memory_id, priority, label))
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def unpin_memory(memory_id: str) -> str:
     """Remove a pinned memory from the thalamic buffer.
 
@@ -274,7 +279,7 @@ def unpin_memory(memory_id: str) -> str:
         return json.dumps(_engine.unpin(memory_id))
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def decay_sweep() -> str:
     """Prune stale memories that haven't been accessed recently.
 
@@ -287,7 +292,7 @@ def decay_sweep() -> str:
         return json.dumps(_engine.decay_sweep())
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def status() -> str:
     """Show memory system status.
 
@@ -298,7 +303,7 @@ def status() -> str:
         return json.dumps(_engine.status())
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def stats(project: str = "", agent_id: str = "") -> str:
     """KPI dashboard for the memory database.
 
@@ -320,7 +325,7 @@ def stats(project: str = "", agent_id: str = "") -> str:
         return json.dumps(_engine.stats(project=project, agent_id=agent_id))
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def consolidate() -> str:
     """Replay episodic memories into the semantic network (offline consolidation).
 
@@ -334,7 +339,7 @@ def consolidate() -> str:
         return json.dumps(_engine.consolidate())
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def ingest(
     path: str,
     project: str = "",
@@ -371,7 +376,7 @@ def ingest(
         )
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 def health() -> str:
     """Lightweight health check — returns ok without initializing stores.
 
