@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.7.0](https://github.com/et-do/myelin/compare/v0.6.0...v0.7.0) (2026-12-05)
+
+
+### ⚠ BREAKING CHANGES
+
+* `store` no longer keeps credentials it recognises: they are replaced with `[REDACTED:<kind>]` in the stored memory. Nothing needs to be done unless you relied on storing such values, in which case set `MYELIN_SECRET_SCAN=off`. Memories stored by earlier versions are not changed.
+
+### Features
+
+* blank out credentials before a memory is stored ([#117](https://github.com/et-do/myelin/issues/117)) ([af6bf45](https://github.com/et-do/myelin/commit/af6bf450cc432e8dcd6a4e0a2293dfb42bcd659d))
+* myelin backup copies the data directory while clients keep running ([#124](https://github.com/et-do/myelin/issues/124)) ([db0115a](https://github.com/et-do/myelin/commit/db0115a22772bd9b779f60d94fe635644335dcd0))
+* myelin scan finds and blanks out credentials that are already stored ([#118](https://github.com/et-do/myelin/issues/118)) ([5c58913](https://github.com/et-do/myelin/commit/5c589138057fe849badb05882d863acd89d3c57a))
+
+
+### Bug Fixes
+
+* a cross-encoder with no preference no longer decides the ranking ([#108](https://github.com/et-do/myelin/issues/108)) ([de82dce](https://github.com/et-do/myelin/commit/de82dce1bf17e1a5b8296301f3caff2c5aae8a4e))
+* rebuild the entity graph when the server starts and before drawing it ([#112](https://github.com/et-do/myelin/issues/112)) ([fe331c3](https://github.com/et-do/myelin/commit/fe331c36c2b226f1cfffe5049cba71053202f0b3))
+* recall no longer hands back credentials stored by an earlier version ([#119](https://github.com/et-do/myelin/issues/119)) ([715e696](https://github.com/et-do/myelin/commit/715e696ec2650a4564a9ea64350fa5f5f40912a3))
+* tool results arrive as plain JSON instead of JSON inside a string ([#126](https://github.com/et-do/myelin/issues/126)) ([46d9334](https://github.com/et-do/myelin/commit/46d933430e3398b8e8ae64fc97b2e3f8e3328d80))
+
+
+### Documentation
+
+* agent instructions for how Myelin works today, and Claude Code setup ([#115](https://github.com/et-do/myelin/issues/115)) ([49c2a32](https://github.com/et-do/myelin/commit/49c2a3286246f974b40456da0beed48a80638ab9))
+* README images show on PyPI; move them under docs/ ([#121](https://github.com/et-do/myelin/issues/121)) ([748a047](https://github.com/et-do/myelin/commit/748a047f1abdc85ec9636df1fefe9e437649e40d))
+* reloading the window gives an open Claude Code conversation a newly added server ([#125](https://github.com/et-do/myelin/issues/125)) ([43f7cc2](https://github.com/et-do/myelin/commit/43f7cc2a3dd221a3276c2fa9ba83cfa7bc3b4b62))
+* say when Claude Code starts an MCP server and what to do when it is missing ([#123](https://github.com/et-do/myelin/issues/123)) ([6508db3](https://github.com/et-do/myelin/commit/6508db3034062dbf70309e124748ff23b159c2a9))
+
 ## [0.6.0](https://github.com/et-do/myelin/compare/v0.5.0...v0.6.0) (2026-12-03)
 
 
