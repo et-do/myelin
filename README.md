@@ -128,7 +128,12 @@ Add Myelin as an MCP server.
 claude mcp add --transport stdio --scope user myelin -- myelin serve
 ```
 
-`--scope user` makes Myelin available in every project. With `--scope project` the server is written to a `.mcp.json` file in the repository instead, which you can commit to share it with the team; Claude Code asks each person once before using it.
+`--scope user` makes Myelin available in every project, and is the simplest setup. Claude Code connects to its servers when a conversation starts, so start a new conversation after adding one: a conversation that is already open does not get it.
+
+With `--scope project` the server is written to a `.mcp.json` file in the repository instead, which you can commit to share it with the team. Two things to know about that route:
+
+- **Each person approves the server once.** The `claude` command asks when it starts in the folder. The VS Code extension may not ask; in that case add `"enabledMcpjsonServers": ["myelin"]` to `.claude/settings.local.json` in the project and start a new conversation.
+- **Claude Code starts the server itself.** There is nothing to start by hand. VS Code shows a "Start" link inside `.mcp.json`, but that belongs to VS Code's own MCP support for Copilot, which reads the same file; outside a Copilot agent chat it fails with "Cannot start an MCP server before the session runtime has been created". It does not affect Claude Code.
 
 **Claude Desktop** — add the same block as for VS Code to `claude_desktop_config.json`, with `mcpServers` as the top-level key instead of `servers`.
 
@@ -153,7 +158,7 @@ claude mcp add --transport stdio --scope user myelin -- myelin serve
 
 4. Ask your agent: *"Check myelin status"* — it should call the `status` tool and return memory counts.
 
-In **Claude Code**, run `claude mcp list` in a terminal, or `/mcp` inside a session: `myelin` should be listed as connected. Then ask the same question.
+In **Claude Code**, run `claude mcp list` in a terminal, or `/mcp` in a conversation started after you added the server: `myelin` should be listed as connected. Then ask the same question.
 
 **Next:** the agent can now use memory, but it will not do so on its own. [Teaching Your Agent](#teaching-your-agent) has the instructions to give it.
 
