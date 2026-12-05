@@ -779,7 +779,7 @@ Bug reports and feature requests are welcome in [GitHub Issues](https://github.c
 
 To work on Myelin itself, start with [CONTRIBUTING.md](CONTRIBUTING.md). It covers the development environment (a Dev Container is included), branching and commit conventions, tests and quality checks, benchmarks, and how releases are made.
 
-[`CLAUDE.md`](CLAUDE.md) and [`.github/copilot-instructions.md`](.github/copilot-instructions.md) in this repository are instructions for AI agents working on Myelin itself. To set up an agent in your own project, use the files in [`examples/`](examples/README.md) instead.
+[`.claude/CLAUDE.md`](.claude/CLAUDE.md) and [`.github/copilot-instructions.md`](.github/copilot-instructions.md) in this repository are instructions for AI agents working on Myelin itself. To set up an agent in your own project, use the files in [`examples/`](examples/README.md) instead.
 
 ---
 
