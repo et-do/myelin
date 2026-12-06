@@ -7,7 +7,12 @@
       "Bash(git status *)",
       "Bash(git diff *)",
       "Bash(git log *)",
-      "Bash(git show *)"
+      "Bash(git show *)",
+      "mcp__myelin__recall",
+      "mcp__myelin__store",
+      "mcp__myelin__status",
+      "mcp__myelin__stats",
+      "mcp__myelin__health"
     ],
     "deny": [
       "Bash(git push *)",
