@@ -1,83 +1,129 @@
-"""Per-process exclusive lock on a Myelin data directory.
+"""Taking turns on a data directory.
 
-Available as a utility for callers that need to prevent concurrent writes
-(e.g., a batch-import script that wants sole ownership while importing a
-large snapshot).  The MCP server itself does **not** acquire this lock on
-startup: multiple ``myelin serve`` processes may open the same data
-directory simultaneously.  Write safety relies on SQLite's WAL mode,
-which serialises concurrent writers at the database level and allows
-unlimited concurrent readers.
+ChromaDB's embedded client is written for one process.  It loads the vector
+index into memory once, never looks at what another process adds, and saves
+its own copy over the index files after every thousand records it wrote.
+Two processes on one directory therefore do not find each other's memories,
+and the second one to save drops the vectors the first one added.
 
-Implementation
---------------
-We use a lock *file* (``<data_dir>/myelin.lock``) rather than a
-database-level mechanism so it covers all backends at once (ChromaDB,
-neocortex.db, hebbian.db, thalamus.db).
+Editors each start their own server, so several processes on one directory
+are the normal case.  They take turns:
 
-- **Unix**: ``fcntl.flock(fd, LOCK_EX | LOCK_NB)`` — released
-  automatically by the OS when the process exits, even on crash.
-- **Windows**: ``msvcrt.locking`` on a byte of the file — also released
-  on process death.
+- A process holds :class:`DataDirLock` for the length of each operation on
+  ChromaDB, so only one of them works on it at a time.
+- The lock file also carries a *generation*: a mark that the holder renews
+  before it changes any vector.  A process that finds another mark than the
+  one it last saw closes its ChromaDB client and opens it again, which loads
+  what is on disk now.  A process therefore never saves an index that lacks
+  somebody else's vectors.
+
+The lock is a file, ``<data_dir>/myelin.lock``, locked through the operating
+system (``flock`` on Unix, ``msvcrt.locking`` on Windows), so it is released
+when its holder exits, however it exits.  The mark is renewed before the
+change rather than after it for the same reason: if the holder dies half
+way, the others still see that something changed.
+
+Neither system call can wait with a time limit, so a waiter asks again every
+few milliseconds.  On its own that starves it: a process that works through
+a long import gives the lock back for microseconds at a time and has it
+again before the waiter looks.  A second lock file, ``myelin.lock.queue``,
+is therefore taken first and held while waiting for the lock itself.  The
+process that just finished has to queue behind whoever is already waiting.
+
+Processes that run a release older than this one do not take turns.  Restart
+every client after upgrading.
 """
 
 from __future__ import annotations
 
 import os
 import sys
+import time
 from pathlib import Path
 from types import TracebackType
+from uuid import uuid4
+
+# The first byte of the file is the one that gets locked (Windows refuses
+# other handles access to a locked byte), the generation follows it.
+_GENERATION_OFFSET = 1
+_GENERATION_LENGTH = 32
 
 
 class DataDirLockedError(RuntimeError):
-    """Raised when another process already holds the data-directory lock."""
+    """Another process holds the data directory, and kept it past the wait."""
 
 
 class DataDirLock:
-    """Exclusive per-process lock on a Myelin data directory.
+    """Exclusive lock on a data directory, shared by every Myelin process.
 
     Usage::
 
-        with DataDirLock(data_dir):
-            run_server()
-
-    Or acquire/release manually::
-
         lock = DataDirLock(data_dir)
-        lock.acquire()   # raises DataDirLockedError if already taken
-        ...
-        lock.release()
+        lock.acquire(wait_seconds=60)   # raises DataDirLockedError after that
+        try:
+            ...
+        finally:
+            lock.release()
+
+    ``with DataDirLock(data_dir):`` takes it without waiting.  The lock is
+    not re-entrant: one instance belongs to one holder.
     """
 
     def __init__(self, data_dir: Path) -> None:
         self._path = data_dir / "myelin.lock"
+        self._queue_path = data_dir / "myelin.lock.queue"
         self._fd: int | None = None
 
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
 
-    def acquire(self) -> None:
-        """Acquire the exclusive lock.  Raises DataDirLockedError if unavailable."""
-        data_dir = self._path.parent
-        data_dir.mkdir(parents=True, exist_ok=True)
-        try:
-            fd = os.open(str(self._path), os.O_CREAT | os.O_RDWR)
-        except OSError as exc:
-            raise DataDirLockedError(
-                f"Cannot open lock file {self._path}: {exc}"
-            ) from exc
+    def acquire(self, wait_seconds: float = 0.0) -> None:
+        """Take the lock, waiting up to *wait_seconds* for other processes.
 
+        Raises :class:`DataDirLockedError` when it is still taken after that.
+        """
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        deadline = time.monotonic() + wait_seconds
+        queue_fd = self._open(self._queue_path)
         try:
-            _lock_exclusive_nonblocking(fd)
-        except OSError:
-            os.close(fd)
-            raise DataDirLockedError(
-                f"Another myelin-mcp process is already running against "
-                f"{self._path.parent}.\n"
-                "Only one process may open a data directory at a time.\n"
-                "Stop the other process first, or use a different MYELIN_DATA_DIR."
-            )
+            self._wait_for(queue_fd, deadline, wait_seconds)
+            try:
+                fd = self._open(self._path)
+                try:
+                    self._wait_for(fd, deadline, wait_seconds)
+                except BaseException:
+                    os.close(fd)
+                    raise
+            finally:
+                _unlock(queue_fd)  # the next in the queue comes forward
+        finally:
+            os.close(queue_fd)
         self._fd = fd
+
+    @staticmethod
+    def _open(path: Path) -> int:
+        try:
+            # O_BINARY: Windows would otherwise translate what is read.
+            flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_BINARY", 0)
+            return os.open(str(path), flags)
+        except OSError as exc:
+            raise DataDirLockedError(f"Cannot open lock file {path}: {exc}") from exc
+
+    def _wait_for(self, fd: int, deadline: float, wait_seconds: float) -> None:
+        pause = 0.0002
+        while True:
+            try:
+                _lock_exclusive_nonblocking(fd)
+                return
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise DataDirLockedError(
+                        f"Another Myelin process has been working on "
+                        f"{self._path.parent} for more than {wait_seconds:g} seconds."
+                    ) from None
+                time.sleep(pause)
+                pause = min(pause * 2, 0.002)
 
     def release(self) -> None:
         """Release the lock and close the file descriptor."""
@@ -88,6 +134,28 @@ class DataDirLock:
         finally:
             os.close(self._fd)
             self._fd = None
+
+    def generation(self) -> str:
+        """The mark left by the last process that changed the vectors.
+
+        Empty when none ever did.  Call while holding the lock.
+        """
+        fd = self._held()
+        os.lseek(fd, _GENERATION_OFFSET, os.SEEK_SET)
+        return os.read(fd, _GENERATION_LENGTH).decode("ascii", errors="replace")
+
+    def advance(self) -> str:
+        """Leave a new mark and return it.  Call before changing any vector."""
+        fd = self._held()
+        mark = uuid4().hex
+        os.lseek(fd, _GENERATION_OFFSET, os.SEEK_SET)
+        os.write(fd, mark.encode("ascii"))
+        return mark
+
+    def _held(self) -> int:
+        if self._fd is None:
+            raise RuntimeError("the data directory lock is not held")
+        return self._fd
 
     # ------------------------------------------------------------------
     # Context manager

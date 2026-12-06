@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -19,6 +21,7 @@ from uuid import uuid4
 import chromadb
 
 from ..config import MyelinSettings, settings
+from ..lock import DataDirLock
 from ..log import suppress_noisy_loggers
 from ..models import Memory, MemoryMetadata, RecallResult, ScoreStep
 from ..recall.query_planner import plan as plan_query
@@ -58,6 +61,25 @@ if TYPE_CHECKING:
 suppress_noisy_loggers()
 
 logger = logging.getLogger(__name__)
+
+# How long an operation waits for another process to finish its turn.
+_TURN_WAIT_SECONDS = 60.0
+
+
+@dataclass
+class _IndexCopy:
+    """ChromaDB's copy of one directory's vector index in this process.
+
+    ChromaDB keeps one per directory, shared by every client the process has
+    on it, and loads it from disk again only once all of them are closed.
+    """
+
+    clients: int = 0  # stores of this process that have the directory open
+    generation: str = ""  # the mark on the directory (myelin.lock) it matches
+
+
+_index_copies: dict[str, _IndexCopy] = {}
+_index_copies_lock = threading.Lock()
 
 
 def _matches_where(meta: dict[str, Any], where: dict[str, Any]) -> bool:
@@ -115,45 +137,141 @@ class Hippocampus:
         semantic_network: SemanticNetwork | None = None,
     ) -> None:
         self._settings = cfg or settings
-        if client is not None:
-            self._client = client
-            coll_name = f"memories_{uuid4().hex[:12]}"
-        elif ephemeral:
-            self._client = chromadb.EphemeralClient()
-            # Each ephemeral instance gets its own collection to avoid
-            # cross-contamination — EphemeralClient shares in-memory state.
-            coll_name = f"memories_{uuid4().hex[:12]}"
-        else:
-            self._settings.ensure_dirs()
-            self._client = chromadb.PersistentClient(
-                path=str(self._settings.data_dir / "chroma"),
-            )
-            coll_name = "memories"
-        self._collection = self._client.get_or_create_collection(
-            name=coll_name,
-            metadata={
-                "hnsw:space": "cosine",
-                "embedding_model": self._settings.embedding_model,
-            },
-        )
-        migrate(self._collection)
         self._embedder: Any = embedder or _LazyEmbedder(self._settings.embedding_model)
-        # Perirhinal cortex — gist summaries for two-stage recall
-        if coll_name == "memories":
-            summary_coll = "summaries"
-        else:
-            summary_coll = coll_name.replace("memories", "summaries")
-        self._summaries = SummaryIndex(
-            self._client,
-            self._embedder,
-            collection_name=summary_coll,
-        )
         # Neocortex — optional cross-encoder for deliberative re-ranking
         self._reranker = reranker
         # Semantic network — optional entity graph for spreading activation
         self._semantic_network = semantic_network
         # Concurrency safety — RLock allows re-entrant calls from same thread
         self._lock = threading.RLock()
+        # Set when other processes may work on the same directory; they and
+        # this store then take turns (see _turn and myelin.lock).
+        self._shared: DataDirLock | None = None
+        self._index = _IndexCopy()
+        self._turn_depth = 0
+        self._turn_advanced = False
+        self._client: Any = None
+        self._collection: Any = None
+        if client is not None or ephemeral:
+            # An in-memory client shares its state between instances, so each
+            # store gets collections of its own.
+            self._client = client or chromadb.EphemeralClient()
+            self._coll_name = f"memories_{uuid4().hex[:12]}"
+            self._open_collections()
+            migrate(self._collection)
+        else:
+            self._settings.ensure_dirs()
+            self._coll_name = "memories"
+            self._chroma_path = str(self._settings.data_dir / "chroma")
+            with _index_copies_lock:
+                self._index = _index_copies.setdefault(self._chroma_path, _IndexCopy())
+            self._shared = DataDirLock(self._settings.data_dir)
+            try:
+                # Migrations change metadata only, so the others' copies of
+                # the vector index stay valid.
+                with self._turn():
+                    migrate(self._collection)
+            except BaseException:
+                self.close()
+                raise
+
+    def _open_collections(self) -> None:
+        self._collection = self._client.get_or_create_collection(
+            name=self._coll_name,
+            metadata={
+                "hnsw:space": "cosine",
+                "embedding_model": self._settings.embedding_model,
+            },
+        )
+        # Perirhinal cortex — gist summaries for two-stage recall
+        self._summaries = SummaryIndex(
+            self._client,
+            self._embedder,
+            collection_name=self._coll_name.replace("memories", "summaries"),
+        )
+
+    @contextmanager
+    def _turn(self, *, changes_vectors: bool = False) -> Iterator[None]:
+        """Run one operation on ChromaDB while no other process does.
+
+        ChromaDB keeps the vector index in memory and never notices what
+        another process adds (see :mod:`myelin.lock`).  Every operation
+        therefore holds the directory's lock, and starts by reloading the
+        index if another process has changed vectors since this one last
+        looked.  An operation that adds, replaces or removes vectors says so
+        with *changes_vectors*, which tells the other processes to reload.
+
+        Changing metadata alone (access counts, migrations) is not announced:
+        ChromaDB reads metadata from its database each time.  It still needs
+        the turn, because any write can make ChromaDB save this process's
+        copy of the index, and that copy has to be complete.
+
+        The copy belongs to the process, not to this store (see
+        :class:`_IndexCopy`): a second store on the directory in the same
+        process shares it, and sees this one's changes without reloading.
+        """
+        with self._lock:
+            shared = self._shared
+            if shared is None:  # in-memory: no other process can see it
+                yield
+                return
+            outermost = self._turn_depth == 0
+            if outermost:
+                shared.acquire(_TURN_WAIT_SECONDS)
+            self._turn_depth += 1
+            try:
+                if outermost:
+                    self._catch_up(shared)
+                if changes_vectors and not self._turn_advanced:
+                    self._index.generation = shared.advance()
+                    self._turn_advanced = True
+                yield
+            finally:
+                self._turn_depth -= 1
+                if outermost:
+                    self._turn_advanced = False
+                    shared.release()
+
+    def _catch_up(self, shared: DataDirLock) -> None:
+        """Make ChromaDB's copy of the index the one that is on disk."""
+        index = self._index
+        if index.clients and shared.generation() != index.generation:
+            others = index.clients - (self._client is not None)
+            if others:
+                raise RuntimeError(
+                    f"Another process changed the memories in "
+                    f"{self._settings.data_dir}, and ChromaDB only loads them "
+                    f"again once every store this process has on the directory "
+                    f"is closed: {others} other(s) are open.  Use one store "
+                    f"(one MemoryEngine) per data directory in a process."
+                )
+            logger.info("another process changed the memories; reloading the index")
+            self._release_client()
+        if self._client is None:
+            self._client = chromadb.PersistentClient(path=self._chroma_path)
+            with _index_copies_lock:
+                if index.clients == 0:  # no copy yet: ChromaDB loads one from now on
+                    index.generation = shared.generation()
+                index.clients += 1
+            self._open_collections()
+
+    def _release_client(self) -> None:
+        client, self._client = self._client, None
+        if client is not None:
+            try:
+                client.close()
+            finally:
+                with _index_copies_lock:
+                    self._index.clients -= 1
+
+    def close(self) -> None:
+        """Give up ChromaDB's files and memory.
+
+        A later operation opens them again.
+        """
+        with self._lock:
+            if self._shared is not None:
+                self._release_client()
 
     def warm_up(self) -> None:
         """Pre-warm embedding and reranker models with dummy inference."""
@@ -197,7 +315,7 @@ class Hippocampus:
             content, redacted = redact(content)
             if redacted and self._settings.secret_scan == "reject":
                 return None
-        with self._lock:
+        with self._turn(changes_vectors=True):
             memory = self._store_impl(content, metadata, overwrite=overwrite)
         if memory is not None:
             memory.redacted = redacted
@@ -376,7 +494,7 @@ class Hippocampus:
         12. Spreading activation — entity-graph post-retrieval boost
         13. Trim to n
         """
-        with self._lock:
+        with self._turn():
             return self._recall_impl(
                 query,
                 n_results=n_results,
@@ -850,7 +968,7 @@ class Hippocampus:
 
         Returns False when no memory has that ID.
         """
-        with self._lock:
+        with self._turn(changes_vectors=True):
             hit = self._collection.get(ids=[memory_id], include=["metadatas"])
             if not hit["ids"]:
                 return False
@@ -862,7 +980,7 @@ class Hippocampus:
 
     def forget_batch(self, memory_ids: list[str]) -> int:
         """Remove individual chunks by ID (decay, eviction). Returns count deleted."""
-        with self._lock:
+        with self._turn(changes_vectors=True):
             return self._delete_chunks(memory_ids)
 
     # ------------------------------------------------------------------
@@ -870,15 +988,8 @@ class Hippocampus:
     # ------------------------------------------------------------------
 
     def count(self) -> int:
-        with self._lock:
+        with self._turn():
             return int(self._collection.count())
-
-    def paused(self) -> threading.RLock:
-        """Hold this (``with store.paused():``) to keep the store off ChromaDB.
-
-        Every operation of this store waits until it is released.
-        """
-        return self._lock
 
     @property
     def schema_version(self) -> int:
@@ -887,7 +998,7 @@ class Hippocampus:
 
     def check_integrity(self) -> dict[str, Any]:
         """Verify data consistency between memories and summaries."""
-        with self._lock:
+        with self._turn():
             mem_count = int(self._collection.count())
             summary_count = int(self._summaries._collection.count())
         return {
@@ -898,7 +1009,7 @@ class Hippocampus:
 
     def get_all_metadata(self) -> list[dict[str, Any]]:
         """Metadata for all memories (used by decay sweep)."""
-        with self._lock:
+        with self._turn():
             result = self._collection.get(include=["metadatas"])
             _metas = result["metadatas"]
             if _metas is None:
@@ -907,7 +1018,7 @@ class Hippocampus:
 
     def get_all_content(self) -> list[dict[str, str]]:
         """IDs and content for all memories (used by consolidation replay)."""
-        with self._lock:
+        with self._turn():
             result = self._collection.get(include=["documents"])
             _docs = result["documents"]
             if _docs is None:
@@ -933,7 +1044,7 @@ class Hippocampus:
         counts and everything keyed by id (pins, co-access links) stay as
         they are.
         """
-        with self._lock:
+        with self._turn(changes_vectors=fix):
             stored = self._collection.get(include=["documents", "metadatas"])
             findings: list[dict[str, Any]] = []
             ids: list[str] = []
@@ -977,7 +1088,7 @@ class Hippocampus:
         """Retrieve specific memories by ID (used by thalamic buffer)."""
         if not ids:
             return []
-        with self._lock:
+        with self._turn():
             result = self._collection.get(ids=ids, include=["documents", "metadatas"])
             _docs = result["documents"]
             _metas = result["metadatas"]

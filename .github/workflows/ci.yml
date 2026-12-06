@@ -83,6 +83,28 @@ jobs:
           HF_HUB_OFFLINE: ${{ steps.hf-cache.outputs.cache-hit == 'true' && '1' || '0' }}
         run: uv run pytest -q --tb=short --cov=myelin --cov-report=term-missing
 
+  # ── Windows ───────────────────────────────────────────────────────────────
+  # Processes that share a data directory take turns through a file lock,
+  # which is a different system call on Windows (myelin/lock.py), and a
+  # backup copies files that other processes have open.  Only the tests of
+  # those run here; the rest of the suite runs on Linux.  They load no model.
+  windows:
+    name: Data directory on Windows
+    runs-on: windows-latest
+    needs: [lint]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+      - name: Install dependencies
+        run: uv sync --extra dev
+      - name: pytest
+        run: >-
+          uv run pytest -q --tb=short
+          tests/test_lock.py tests/test_backup.py
+          tests/store/test_shared_directory.py
+
   # ── Build ─────────────────────────────────────────────────────────────────
   # Verifies the package builds cleanly and uploads the artifacts so the
   # release workflow can inspect exactly what would be shipped.

@@ -2,39 +2,33 @@
 
 What is in progress, what comes next, and the backlog. Finished work is not listed here: see `CHANGELOG.md` for what shipped and `git log` for the rest. Working rules live in `.claude/CLAUDE.md` and `CONTRIBUTING.md`.
 
-## Where things stand (5 Dec 2026)
+## Where things stand (6 Dec 2026)
 
 - **Released:** 0.6.0 (on PyPI, 3 Dec 2026).
 - **On `main`, not yet released (the release PR reads 0.7.0):**
   - Credentials: `store` blanks them out (#117, breaking), recall no longer returns ones stored earlier (#119), `myelin scan [--redact]` finds and rewrites what is on disk (#118).
   - Recall: a cross-encoder with no preference no longer decides the ranking (#108); the entity graph is rebuilt at server start and before `myelin graph` (#112).
   - Backup: `myelin backup <folder>` copies a data directory while clients keep running (#124).
+  - MCP: tool results arrive as plain JSON instead of JSON inside a string (#126).
   - Docs: agent instructions and examples for Copilot and Claude Code (#115); README images show on PyPI (#121); when Claude Code starts a server (#123, #125).
-  - Not in the release notes: the regression gate split over parallel jobs (#107) with its own release workflow (#114); the unit suite in 2 minutes (#110); the PR-title check (#111); the repo's own MCP server for Claude Code (#113) with shared settings under `.claude/` (#120); contributor docs (#116).
-- **Open branches:** `fix/mcp-plain-results` (tool results as plain JSON) and `chore/devcontainer-cli` (the container's terminal runs this checkout on `~/.myelin-dev`; this plan update).
+  - Not in the release notes: the regression gate split over parallel jobs (#107) with its own release workflow (#114); the unit suite in 2 minutes (#110); the PR-title check (#111); the repo's own MCP server for Claude Code (#113) with shared settings under `.claude/` (#120); contributor docs (#116); the container's terminal runs this checkout on `~/.myelin-dev` (#127).
+- **Open branches:** `fix/shared-data-directory`: the processes on one data directory take turns (item 1 below lists what is left of it).
 
 ## Next up, in order
 
 One branch and one PR into `main` per item.
 
-1. **Two processes on one data directory do not see each other's memories, and can lose vectors.** Found on 5 Dec 2026 while testing `myelin backup`; every release has it. Each ChromaDB client loads the vector index into memory once, never looks at what other processes add, and saves its own copy over the files on disk after every 1000 records it wrote itself.
-   - Measured with ChromaDB 1.5.9:
-     - A process that stays open finds 0 of 90 records another process wrote; a freshly started one finds 90 of 90. Its count is right, its search is not.
-     - With two Myelin engines, the one that stayed open raised `Error finding id` on its next recall after the other stored one memory.
-     - Two processes writing 1,400 records each in turns left a directory where the database lists 2,800 records and reading their vectors fails: each saved its index over the other's and the shared log had been trimmed. With 120 records in total nothing was lost, because a restart replays the log.
-   - At risk: two editors or two windows on the default `~/.myelin` (each starts its own server), a CLI `import` or `ingest` while a server runs, the shared directory the README offers to teams, and this repository's own server (one per Claude Code conversation).
-   - Fix to build on `fix/shared-data-directory`:
-     - Before each operation, notice that another process has written (SQLite's `PRAGMA data_version` on ChromaDB's database) and reopen the ChromaDB client.
-     - Hold a lock across processes from that check to the end of each write, so no process saves an index that lacks another's records.
-     - Tests with two real processes; the benchmark gate must be unchanged.
-   - With it: `myelin status` should report a directory that is already damaged (records without vectors), a command should re-embed those records (their text is still in the database), and the README should say what sharing a directory means until the fix is released.
-   - The probe scripts were scratch files and are not in the repository; the three measurements above are the tests to write first.
+1. **Several processes on one data directory: what is left.** Until `fix/shared-data-directory` a process never saw what another one stored, and two that both wrote could erase each other's vectors (found on 5 Dec 2026; every release up to 0.6.0 has it). Now they take turns; "Things to keep an eye on" says how. Each of these is its own PR:
+   - `myelin status` reports a directory that an older release already damaged: records the database lists whose vector cannot be read.
+   - A command that embeds those records again. Their text is still in the database.
+   - Recall holds the turn for its whole pipeline, including the cross-encoder, which needs nothing from ChromaDB. Giving the turn back before reranking would let another process in sooner. Measure first: a recall takes about 0.2 seconds.
+   - Two processes that store in turns each reload the index before every call (0.1 seconds at 5,000 memories, 0.5 at 30,000). Fine for editors, slow for two imports at once. Only worth work if somebody does that.
 2. **A sweep before more features.** Read-only review first, findings listed here, then one PR per change. A `refactor:` must leave recall results identical (compare every result and score for the production scenario's queries before and after).
    - Layout and naming. Known so far:
      - `Neocortex` is the cross-encoder (`recall/reranker.py`, settings `neocortex_*`), while `store/neocortex.py` is the entity graph (`SemanticNetwork`): one name, two things.
      - `HebbianTracker` owns a database file but lives in `recall/activation.py`; `store/` also holds text processing that stores nothing (`amygdala`, `chunking`, `entorhinal`, `prefrontal`, `redaction`, `consolidation`).
-     - `store/hippocampus.py` has 1,329 lines and `cli.py` 994.
-     - `lock.py` is unused (item 1 needs a lock across processes and may settle it); `background.py` holds one class; `scripts/` holds one file.
+     - `store/hippocampus.py` has 1,440 lines and `cli.py` 994.
+     - `background.py` holds one class; `scripts/` holds one file.
      - The package sits at the repository root. Decide between that and a `src/` layout once, and write down why.
      - The brain-region names are the product's vocabulary. Decide whether every module keeps one or whether helpers get plain names; `docs/architecture.md` should carry the mapping either way.
    - The MCP surface: tool annotations (`readOnlyHint`, `destructiveHint`) and `isError` on rejections, both in the backlog below; `"reason": null` in every store result.
@@ -62,20 +56,27 @@ One branch and one PR into `main` per item.
    - Done: the engine class (#102), recall split into named stages (#105), and the per-stage score record on `feat/debug-recall-steps`.
    - Left: name the inline constants as settings (`n * 3`, `min_weight=0.3`, `alpha * 0.5`, `0.1 * r_boost`, `top_n=5` / `top_n=8`), behaviour-preserving with the gate unchanged. The remaining reranker work (item 4) can be read off `debug-recall`: the "cross-encoder blend" line is where a correct short memory loses its lead.
    - To check a recall refactor in 3 minutes instead of 45: dump every result and score for the production scenario's queries before and after, and compare the files. Worth turning into a script under `benchmarks/` when it is needed a third time.
-   - Recall holds one lock for the whole pipeline, so overlapping recalls queue.
+   - Recall holds one lock for the whole pipeline, so overlapping recalls queue, since the shared-directory fix across processes too (see item 1).
 7. **`feat/memory-provenance`.**
    - Fill `source` from the MCP handshake's client name when the caller passes none.
    - `myelin reassign --source <client> | --from-agent <id> --to-agent <id>`: metadata-only move between namespaces.
 8. **`ci/hardening`** (each its own small PR).
    - Test matrix for Python 3.11 / 3.12 / 3.13 (CI runs 3.13 only).
+   - The whole suite on Windows (three test files run there now).
    - Coverage floor; mypy in pre-commit; type-check `benchmarks/`; unclosed-SQLite `ResourceWarning`s.
    - Optional: a lowest-allowed-versions job.
 
 ## Things to keep an eye on
 
 - **No automatic backup before an upgrade (decided Dec 2026).** `myelin backup <folder>` is the manual step. Nothing asks or copies by itself: installing a new version runs none of our code, the first thing to open the data afterwards is usually an editor's MCP server with no terminal to ask on, and migrations are additive, idempotent and change metadata only, so an interrupted one is simply run again. Revisit when a migration first has to rewrite or delete stored values, or a ChromaDB major changes its on-disk format: that step should then take its own snapshot before it runs.
-- **How `myelin backup` stays consistent.** It holds the write lock of ChromaDB's database while it copies the index files, and copies them again if they changed meanwhile. That rests on ChromaDB saving its index files before it records the save in its database (traced with 1.5.9; 833 backups taken while another process wrote all opened complete). Re-check the order when ChromaDB's major version changes.
-- **`myelin/lock.py` (`DataDirLock`) is not used by the package.** Its docstring offers it to callers who want sole ownership of a data directory during a bulk import. Decide whether that is a supported utility (then document it in the README) or dead code (then delete it and `tests/test_lock.py`).
+- **How `myelin backup` stays consistent.** It takes a turn like every other process (next entry), so none of them writes during the copy. For processes of older releases, which do not take turns, it also holds the write lock of ChromaDB's database while it copies the index files, and copies them again if they changed meanwhile. That rests on ChromaDB saving its index files before it records the save in its database (traced with 1.5.9; 833 backups taken while another process wrote all opened complete). Re-check the order when ChromaDB's major version changes.
+- **How processes share a data directory (`myelin/lock.py`, `Hippocampus._turn`).** ChromaDB's embedded client assumes it is alone: it loads the vector index once, never applies what another process writes, and saves its own copy over the files every 1000 records. So every operation on ChromaDB holds a lock file (`myelin.lock`), and a process that finds another one changed vectors closes its ChromaDB client and opens it again before it does anything.
+  - Rests on, measured with ChromaDB 1.5.9: closing the last client on a directory drops the index from memory and writes nothing; opening one loads the files and replays the log. Re-check both when ChromaDB's major version changes; `tests/store/test_shared_directory.py` runs two real processes past an index save.
+  - Every code path that touches the collections must be inside `_turn`, with `changes_vectors=True` when it adds, replaces or removes vectors. The benchmarks reach into `_collection` directly; they run alone on their own directory.
+  - One store per directory per process. ChromaDB shares one index copy between all clients of a process, so a second store (or one dropped without `close()`) keeps it from reloading; the store raises an error then instead of going on with a stale copy.
+  - A process running 0.6.0 or older does not take turns. The README tells users to restart every client after an upgrade; nothing detects one that was not.
+  - The lock is `flock` / `msvcrt.locking`. Across machines on a network filesystem it may not hold, which is why the README now says one machine at a time for a shared drive.
+  - Windows: CI runs the lock, backup and shared-directory tests there (job "Data directory on Windows", added with the fix). Nothing else of the suite has ever run on Windows.
 - **ChromaDB advisories.** Four open advisories with no patched release (GHSA-f4j7-r4q5-qw2c, GHSA-36p7-vc44-83pf, GHSA-2wm9-hf6c-p5cr, GHSA-xph7-9rjv-w5fr) are allow-listed in `ci.yml` because they are in ChromaDB's HTTP server and Myelin only uses the embedded client. Drop each entry when ChromaDB ships a fix; never add a server or `HttpClient` code path without revisiting.
 - **Timezones.** A memory's day is the local day on the machine that stored it. A data directory shared across timezones therefore mixes local days; fine for one person, approximate for a distributed team.
 - **`debug-recall` still counts as an access.** It calls the same recall as everything else, which raises `access_count` and `last_accessed` of the memories it returns, so diagnosing a query makes those memories look used. It does not reinforce co-access links or touch pins.

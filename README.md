@@ -272,15 +272,15 @@ myelin debug-recall "auth approach" --agent-id copilot
 
 Myelin itself is a local process — it reads/writes to a data directory. For team sharing, you point that directory at shared storage. This does not require deploying Myelin as a hosted service.
 
-**Option A: Shared network drive or mounted volume**
+**Option A: A directory on shared storage, used from one machine at a time**
 
-Point `MYELIN_DATA_DIR` to a shared filesystem (NFS, SMB, EFS, GCS FUSE, etc.):
+Point `MYELIN_DATA_DIR` to a mounted volume or network drive:
 
 ```bash
 export MYELIN_DATA_DIR=/mnt/team-memory/myelin
 ```
 
-SQLite uses WAL mode and file-level locking, which works on most network filesystems for light concurrency. For heavy concurrent writes, consider Option B.
+Do not let several machines work on it at the same time. Processes on one machine take turns on a data directory through file locks (see [Several processes on one data directory](#several-processes-on-one-data-directory)), and network filesystems (NFS, SMB, FUSE mounts of object storage) do not reliably carry those locks from one machine to the next. SQLite's WAL mode, which the other stores use, does not work across machines at all. For a team whose members write at the same time, use Option B.
 
 **Option B: Sync via export/import**
 
@@ -643,8 +643,18 @@ All data lives in `~/.myelin/` (configurable via `MYELIN_DATA_DIR`):
 | `hebbian.db` | Co-access patterns between memories |
 | `neocortex.db` | Semantic network — entities and relationships |
 | `thalamus.db` | Pinned memories and recency tracking |
+| `myelin.lock`, `myelin.lock.queue` | How processes take turns on the directory (below). They hold no memories. |
 
 SQLite files use WAL mode for concurrent read performance. For more on inspecting these databases, see [docs/architecture.md](docs/architecture.md#inspecting-your-data).
+
+#### Several processes on one data directory
+
+Every editor window, every agent and every `myelin` command is a process of its own, and by default they all use the same directory. They take turns on it, so a memory stored through one of them is found by all the others at their next call, and none of them overwrites what another one stored.
+
+- A call waits while another process is in the middle of one. A long `myelin import` or `myelin ingest` lets the others in after each memory.
+- After another process has stored or removed a memory, the next call loads the vector index again: about 0.1 seconds for 5,000 memories and 0.5 seconds for 30,000.
+- This holds between processes on one machine. For several machines, see [Team / Cloud](#team--cloud).
+- All of them have to run the same release: see [Upgrading](#upgrading).
 
 ### Secrets and personal data
 
@@ -744,6 +754,8 @@ pip install --upgrade myelin-mcp
 ```
 
 Then run `myelin --version` and `myelin status` to verify. Your data directory is kept and, when a release needs it, migrated automatically (see [Data migrations](#data-migrations)). Upgrading Myelin also upgrades its dependencies to the newest versions it allows.
+
+Restart every editor and agent that uses Myelin afterwards (in VS Code: `Developer: Reload Window`). A server that was started before the upgrade keeps running the old release, and two releases must not work on one data directory at the same time: how the processes on a directory take turns can change between releases.
 
 What changed in each release, including anything you need to do, is in the [changelog](CHANGELOG.md).
 
