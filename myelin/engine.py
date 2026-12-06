@@ -140,8 +140,10 @@ class MemoryEngine:
             self._hebbian = self._neocortex = self._thalamus = None
         if timer is not None:
             timer.stop()
-        if hippocampus is not None and hippocampus._reranker is not None:
-            hippocampus._reranker.close()
+        if hippocampus is not None:
+            hippocampus.close()
+            if hippocampus._reranker is not None:
+                hippocampus._reranker.close()
         for store in stores:
             if store is not None:
                 store.close()
@@ -604,24 +606,13 @@ class MemoryEngine:
     def backup(self, dest: Path | str) -> dict[str, Any]:
         """Copy the data directory to the new directory *dest*.
 
-        Other processes can keep using the data directory: their recalls
-        and stores wait while the vector index is copied.  The copy is a
-        complete data directory; restore it by putting it in place of the
-        original while no client is running.  Raises
+        Everyone can keep using the data directory, this engine included:
+        recalls and stores wait while the vector index is copied.  The copy
+        is a complete data directory; restore it by putting it in place of
+        the original while no client is running.  Raises
         :class:`myelin.backup.BackupError` when no backup could be made.
-
-        If this engine has its store open, its own operations wait as well.
-        Do not call this while another engine in the same process is
-        working on the same directory: the write lock that keeps other
-        processes out does not hold between two database libraries inside
-        one process.
         """
-        with self._init_lock:
-            hippocampus = self._hippocampus
-        if hippocampus is None:
-            return backup_data_dir(self.cfg.data_dir, Path(dest))
-        with hippocampus.paused():
-            return backup_data_dir(self.cfg.data_dir, Path(dest))
+        return backup_data_dir(self.cfg.data_dir, Path(dest))
 
     def consolidate(self) -> dict[str, Any]:
         """Replay episodic memories into the semantic network (CLS)."""

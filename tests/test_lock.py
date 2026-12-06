@@ -1,10 +1,11 @@
-"""Tests for DataDirLock — process-level exclusive lock on the data directory."""
+"""Tests for DataDirLock: how Myelin processes take turns on a data directory."""
 
 from __future__ import annotations
 
 import multiprocessing
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -32,6 +33,14 @@ def _child_acquire_and_die(path: str) -> None:
     lock = DataDirLock(Path(path))
     lock.acquire()
     # Intentional abrupt exit — simulates crash, no atexit
+    os._exit(0)
+
+
+def _child_announce_a_change_and_die(path: str) -> None:
+    """Take the lock, announce a change, then crash before making it."""
+    lock = DataDirLock(Path(path))
+    lock.acquire()
+    lock.advance()
     os._exit(0)
 
 
@@ -145,3 +154,126 @@ class TestDataDirLockExclusion:
                 time.sleep(0.05)
         else:
             pytest.fail("Lock was not released after child process death")
+
+
+class TestWaitingForTheLock:
+    def test_waits_until_the_holder_is_done(self, tmp_path: Path) -> None:
+        holder = DataDirLock(tmp_path)
+        holder.acquire()
+        threading.Timer(0.2, holder.release).start()
+
+        started = time.monotonic()
+        waiter = DataDirLock(tmp_path)
+        waiter.acquire(wait_seconds=10)
+        waited = time.monotonic() - started
+        waiter.release()
+
+        assert 0.15 < waited < 5
+
+    def test_gives_up_after_the_wait(self, tmp_path: Path) -> None:
+        with DataDirLock(tmp_path):
+            started = time.monotonic()
+            with pytest.raises(DataDirLockedError, match=r"more than 0\.2 seconds"):
+                DataDirLock(tmp_path).acquire(wait_seconds=0.2)
+            assert 0.2 <= time.monotonic() - started < 5
+
+    def test_a_failed_wait_leaves_the_holder_alone(self, tmp_path: Path) -> None:
+        holder = DataDirLock(tmp_path)
+        holder.acquire()
+        with pytest.raises(DataDirLockedError):
+            DataDirLock(tmp_path).acquire(wait_seconds=0.05)
+        with pytest.raises(DataDirLockedError):
+            DataDirLock(tmp_path).acquire()  # still held
+        holder.release()
+
+
+class TestNobodyIsStarved:
+    def test_a_waiter_gets_in_between_two_turns_of_a_busy_holder(
+        self, tmp_path: Path
+    ) -> None:
+        """A long import takes the lock again microseconds after giving it
+        back.  A waiter that only looks every few milliseconds would never
+        find it free."""
+        stop = threading.Event()
+        turns = 0
+
+        def import_for_a_long_time() -> None:
+            nonlocal turns
+            busy = DataDirLock(tmp_path)
+            while not stop.is_set():
+                busy.acquire(wait_seconds=10)
+                time.sleep(0.005)
+                busy.release()
+                turns += 1
+
+        importer = threading.Thread(target=import_for_a_long_time)
+        importer.start()
+        try:
+            time.sleep(0.1)
+            waits = []
+            for _ in range(5):
+                started = time.monotonic()
+                with_a_turn = DataDirLock(tmp_path)
+                with_a_turn.acquire(wait_seconds=10)
+                waits.append(time.monotonic() - started)
+                with_a_turn.release()
+                time.sleep(0.02)
+        finally:
+            stop.set()
+            importer.join(timeout=10)
+
+        assert max(waits) < 0.25, waits
+        assert turns > 10  # ... and the importer kept going too
+
+
+class TestGeneration:
+    """The mark a process leaves before it changes vectors, so that the
+    others know to reload their copy of the index."""
+
+    def test_empty_until_somebody_changes_something(self, tmp_path: Path) -> None:
+        with DataDirLock(tmp_path) as lock:
+            assert lock.generation() == ""
+
+    def test_the_next_holder_reads_the_mark_that_was_left(self, tmp_path: Path) -> None:
+        with DataDirLock(tmp_path) as first:
+            mark = first.advance()
+            assert first.generation() == mark
+        with DataDirLock(tmp_path) as second:
+            assert second.generation() == mark
+
+    def test_every_change_leaves_a_different_mark(self, tmp_path: Path) -> None:
+        with DataDirLock(tmp_path) as lock:
+            marks = {lock.advance() for _ in range(5)}
+            assert len(marks) == 5
+            assert lock.generation() in marks
+
+    def test_only_the_holder_may_read_or_leave_a_mark(self, tmp_path: Path) -> None:
+        lock = DataDirLock(tmp_path)
+        with pytest.raises(RuntimeError, match="not held"):
+            lock.generation()
+        with pytest.raises(RuntimeError, match="not held"):
+            lock.advance()
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="fork not available on Windows")
+    def test_a_holder_that_dies_half_way_has_still_announced_it(
+        self, tmp_path: Path
+    ) -> None:
+        """The mark is left before the change, not after it: whatever the
+        dead process got done, the others reload and see it."""
+        with DataDirLock(tmp_path) as lock:
+            before = lock.advance()
+
+        ctx = multiprocessing.get_context("spawn")
+        child = ctx.Process(
+            target=_child_announce_a_change_and_die, args=(str(tmp_path),)
+        )
+        child.start()
+        child.join(timeout=10)
+        assert child.exitcode == 0
+
+        lock = DataDirLock(tmp_path)
+        lock.acquire(wait_seconds=5)
+        try:
+            assert lock.generation() not in ("", before)
+        finally:
+            lock.release()

@@ -13,6 +13,7 @@ import pytest
 
 from myelin import backup
 from myelin.backup import BackupError, backup_data_dir
+from myelin.lock import DataDirLock, DataDirLockedError
 from myelin.sqlite import connect
 
 INDEX = Path("chroma") / "segment-1" / "data_level0.bin"
@@ -202,6 +203,45 @@ class TestFailures:
             writer.close()
 
         assert _leftovers(tmp_path / "backup") == []
+
+
+class TestTakesItsTurn:
+    """Myelin processes take turns on ChromaDB's files (myelin.lock)."""
+
+    def test_the_index_is_copied_while_the_backup_holds_the_directory(
+        self, data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        real = backup._copy_chroma
+        held: list[bool] = []
+
+        def is_the_directory_taken(src: Path, dst: Path) -> None:
+            try:
+                DataDirLock(data_dir).acquire()
+                held.append(False)
+            except DataDirLockedError:
+                held.append(True)
+            real(src, dst)
+
+        monkeypatch.setattr(backup, "_copy_chroma", is_the_directory_taken)
+        backup_data_dir(data_dir, tmp_path / "backup")
+
+        assert held == [True]
+        with DataDirLock(data_dir):  # given back afterwards
+            pass
+
+    def test_a_directory_that_stays_taken_is_reported(
+        self, data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(backup, "_LOCK_WAIT_SECONDS", 0.2)
+        dest = tmp_path / "backup"
+
+        with (
+            DataDirLock(data_dir),
+            pytest.raises(BackupError, match=r"more than 0\.2 seconds\. Try again"),
+        ):
+            backup_data_dir(data_dir, dest)
+
+        assert _leftovers(dest) == []
 
 
 class TestWhileAClientIsWriting:

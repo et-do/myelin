@@ -1000,23 +1000,22 @@ class TestBackup:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """Inside one process the database lock does not keep the engine's
-        own ChromaDB client out, so the engine has to."""
-        from myelin.backup import backup_data_dir
+        """The backup takes a turn on the directory like any other user of
+        it, so a store that arrives while the index is copied waits."""
+        from myelin import backup
 
         engine.store(self.STAGING)
         late = threading.Thread(target=engine.store, args=(self.CACHE,))
         still_waiting: list[bool] = []
+        copy_chroma = backup._copy_chroma
 
-        def backup_with_a_store_arriving(data_dir: Path, dest: Path) -> object:
+        def copy_with_a_store_arriving(src: Path, dst: Path) -> None:
             late.start()
             late.join(timeout=0.5)
             still_waiting.append(late.is_alive())
-            return backup_data_dir(data_dir, dest)
+            copy_chroma(src, dst)
 
-        monkeypatch.setattr(
-            "myelin.engine.backup_data_dir", backup_with_a_store_arriving
-        )
+        monkeypatch.setattr(backup, "_copy_chroma", copy_with_a_store_arriving)
         engine.backup(tmp_path / "backup")
         late.join(timeout=60)
 

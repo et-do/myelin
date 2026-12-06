@@ -11,6 +11,11 @@ of being copied while a server may be writing to it:
 - ChromaDB's vector index: plain files next to that database, rewritten in
   place.  They are copied under the same write lock.
 
+Myelin processes take turns on ChromaDB (:mod:`myelin.lock`), and the backup
+takes a turn like any of them, so none is in the middle of an operation
+while the files are copied.  The rest guards against a process that does
+not take turns, such as one that still runs an older release.
+
 Every ChromaDB write begins in its database, so no client can start one
 while the lock is held; clients wait and carry on afterwards.  A write that
 had already begun can still save the index files.  ChromaDB saves them
@@ -32,11 +37,13 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .lock import DataDirLock, DataDirLockedError
+
 _SQLITE_HEADER = b"SQLite format 3\x00"
 # Belong to a database that is open somewhere; the backup API reads through them.
 _SQLITE_SIDE_FILES = ("-wal", "-shm", "-journal")
-# The DataDirLock file says who holds the directory now, not what is in it.
-_NOT_DATA = ("myelin.lock",)
+# The lock files say who holds the directory now, not what is in it.
+_NOT_DATA = ("myelin.lock", "myelin.lock.queue")
 
 _CHROMA_DATABASE = "chroma.sqlite3"
 # How long to wait for a client that is in the middle of a write.
@@ -74,9 +81,17 @@ def backup_data_dir(data_dir: Path, dest: Path) -> dict[str, Any]:
     work = Path(
         tempfile.mkdtemp(prefix=f"{dest.name}.", suffix=".partial", dir=dest.parent)
     )
+    turn = DataDirLock(data_dir)
     try:
         _copy_top_level(data_dir, work)
-        _copy_chroma(data_dir / "chroma", work / "chroma")
+        try:
+            turn.acquire(_LOCK_WAIT_SECONDS)
+        except DataDirLockedError as exc:
+            raise BackupError(f"{exc} Try again") from exc
+        try:
+            _copy_chroma(data_dir / "chroma", work / "chroma")
+        finally:
+            turn.release()
         _check_databases(work)
         if dest.exists():
             dest.rmdir()
