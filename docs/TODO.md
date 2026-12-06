@@ -21,7 +21,6 @@ One branch and one PR into `main` per item.
 1. **Several processes on one data directory: what is left.** Until `fix/shared-data-directory` a process never saw what another one stored, and two that both wrote could erase each other's vectors (found on 5 Dec 2026; every release up to 0.6.0 has it). Now they take turns; "Things to keep an eye on" says how. Each of these is its own PR:
    - `myelin status` reports a directory that an older release already damaged: records the database lists whose vector cannot be read.
    - A command that embeds those records again. Their text is still in the database.
-   - A Windows job in CI for `tests/test_lock.py` and `tests/store/test_shared_directory.py`. CI runs on Linux only, the lock uses a different system call on Windows (`msvcrt.locking`), and the maintainer's own install is on Windows. Until then: run those two files on Windows once before the release.
    - Recall holds the turn for its whole pipeline, including the cross-encoder, which needs nothing from ChromaDB. Giving the turn back before reranking would let another process in sooner. Measure first: a recall takes about 0.2 seconds.
    - Two processes that store in turns each reload the index before every call (0.1 seconds at 5,000 memories, 0.5 at 30,000). Fine for editors, slow for two imports at once. Only worth work if somebody does that.
 2. **A sweep before more features.** Read-only review first, findings listed here, then one PR per change. A `refactor:` must leave recall results identical (compare every result and score for the production scenario's queries before and after).
@@ -63,6 +62,7 @@ One branch and one PR into `main` per item.
    - `myelin reassign --source <client> | --from-agent <id> --to-agent <id>`: metadata-only move between namespaces.
 8. **`ci/hardening`** (each its own small PR).
    - Test matrix for Python 3.11 / 3.12 / 3.13 (CI runs 3.13 only).
+   - The whole suite on Windows (three test files run there now).
    - Coverage floor; mypy in pre-commit; type-check `benchmarks/`; unclosed-SQLite `ResourceWarning`s.
    - Optional: a lowest-allowed-versions job.
 
@@ -76,7 +76,7 @@ One branch and one PR into `main` per item.
   - One store per directory per process. ChromaDB shares one index copy between all clients of a process, so a second store (or one dropped without `close()`) keeps it from reloading; the store raises an error then instead of going on with a stale copy.
   - A process running 0.6.0 or older does not take turns. The README tells users to restart every client after an upgrade; nothing detects one that was not.
   - The lock is `flock` / `msvcrt.locking`. Across machines on a network filesystem it may not hold, which is why the README now says one machine at a time for a shared drive.
-  - Not tested on Windows (see item 1).
+  - Windows: CI runs the lock, backup and shared-directory tests there (job "Data directory on Windows", added with the fix). Nothing else of the suite has ever run on Windows.
 - **ChromaDB advisories.** Four open advisories with no patched release (GHSA-f4j7-r4q5-qw2c, GHSA-36p7-vc44-83pf, GHSA-2wm9-hf6c-p5cr, GHSA-xph7-9rjv-w5fr) are allow-listed in `ci.yml` because they are in ChromaDB's HTTP server and Myelin only uses the embedded client. Drop each entry when ChromaDB ships a fix; never add a server or `HttpClient` code path without revisiting.
 - **Timezones.** A memory's day is the local day on the machine that stored it. A data directory shared across timezones therefore mixes local days; fine for one person, approximate for a distributed team.
 - **`debug-recall` still counts as an access.** It calls the same recall as everything else, which raises `access_count` and `last_accessed` of the memories it returns, so diagnosing a query makes those memories look used. It does not reinforce co-access links or touch pins.

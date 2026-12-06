@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import multiprocessing
 import os
-import sys
 import threading
 import time
 from pathlib import Path
@@ -109,7 +108,6 @@ class TestDataDirLockExclusion:
             with DataDirLock(dir_b):  # Different dir — should not raise
                 pass
 
-    @pytest.mark.skipif(sys.platform == "win32", reason="fork not available on Windows")
     def test_cross_process_exclusion(self, tmp_path: Path) -> None:
         """A child process must not be able to acquire a lock held by the parent."""
         # Use 'spawn' so the child starts a clean single-threaded interpreter.
@@ -130,7 +128,6 @@ class TestDataDirLockExclusion:
         finally:
             lock.release()
 
-    @pytest.mark.skipif(sys.platform == "win32", reason="fork not available on Windows")
     def test_lock_released_on_process_death(self, tmp_path: Path) -> None:
         """After a child process dies (crash), the lock must be releaseable."""
         # Use 'spawn' to avoid forking a multi-threaded process (see above).
@@ -254,7 +251,6 @@ class TestGeneration:
         with pytest.raises(RuntimeError, match="not held"):
             lock.advance()
 
-    @pytest.mark.skipif(sys.platform == "win32", reason="fork not available on Windows")
     def test_a_holder_that_dies_half_way_has_still_announced_it(
         self, tmp_path: Path
     ) -> None:
