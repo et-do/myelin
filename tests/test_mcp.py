@@ -14,10 +14,12 @@ from unittest.mock import patch
 
 import anyio
 import pytest
+from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 
 import myelin.mcp as server
 from myelin.config import MyelinSettings
 from myelin.engine import MemoryEngine
+from tests.store.damaged_directory import damage
 
 
 @pytest.fixture(autouse=True)
@@ -66,6 +68,33 @@ class TestResultsArePlainJson:
         assert result.structured_content is None
         assert [block.type for block in result.content] == ["text"]
         assert json.loads(result.content[0].text)["status"] == "ok"
+
+
+class TestADamagedIndex:
+    """The SDK passes a ToolError's text on to the client and replaces any
+    other exception with "Error executing tool recall"."""
+
+    def test_the_client_is_told_how_to_repair_it(
+        self, tmp_settings: MyelinSettings
+    ) -> None:
+        damage(tmp_settings.data_dir)
+        server.configure(tmp_settings)
+
+        with pytest.raises(ToolError, match="run `myelin reindex`") as refusal:
+            anyio.run(server.mcp.call_tool, "recall", {"query": "anything"})
+
+        assert not isinstance(refusal.value, UnexpectedToolError)
+
+    def test_status_still_answers_and_reports_it(
+        self, tmp_settings: MyelinSettings
+    ) -> None:
+        damage(tmp_settings.data_dir)
+        server.configure(tmp_settings)
+
+        status = json.loads(server.status())
+
+        assert status["memory_count"] == 24
+        assert status["vector_index"].startswith("damaged: 20 ")
 
 
 class TestConfigure:

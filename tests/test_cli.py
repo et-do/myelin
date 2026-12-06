@@ -11,6 +11,7 @@ import pytest
 from myelin.cli import main
 from myelin.config import MyelinSettings
 from myelin.engine import MemoryEngine
+from tests.store.damaged_directory import damage, memory
 
 
 @pytest.fixture(autouse=True)
@@ -125,6 +126,42 @@ class TestCmdReindex:
         assert f"embedded with {tmp_settings.embedding_model}" in out
         found = engine.recall("when is the release branch cut")
         assert found[0]["content"].startswith("The release branch is cut")
+
+
+class TestADamagedIndex:
+    def test_status_reports_it_and_reindex_repairs_it(
+        self, tmp_settings: MyelinSettings, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        damage(tmp_settings.data_dir)
+
+        with patch("sys.argv", ["myelin", "status"]):
+            main()
+        before = json.loads(capsys.readouterr().out)
+        with patch("sys.argv", ["myelin", "reindex"]):
+            main()
+        capsys.readouterr()
+        with patch("sys.argv", ["myelin", "status"]):
+            main()
+        after = json.loads(capsys.readouterr().out)
+
+        assert before["vector_index"].startswith("damaged: 20 ")
+        assert "run `myelin reindex`" in before["vector_index"]
+        assert after["vector_index"] == "ok"
+        assert after["memory_count"] == before["memory_count"] == 24
+
+    def test_a_command_that_searches_exits_one_and_names_the_repair(
+        self, tmp_settings: MyelinSettings, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        damage(tmp_settings.data_dir)
+
+        with (
+            patch("sys.argv", ["myelin", "debug-recall", memory(20)]),
+            pytest.raises(SystemExit) as stop,
+        ):
+            main()
+
+        assert stop.value.code == 1
+        assert "run `myelin reindex`" in capsys.readouterr().err
 
 
 class TestCmdScan:

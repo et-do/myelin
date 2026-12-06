@@ -11,6 +11,8 @@ import pytest
 
 from myelin.config import MyelinSettings
 from myelin.engine import MemoryEngine
+from myelin.errors import DamagedIndexError
+from tests.store.damaged_directory import damage, memory
 
 
 class TestDoStore:
@@ -945,6 +947,41 @@ class TestTemporalRecallForOrdinaryMemories:
 
         results = engine.recall("what did we decide about search yesterday")
         assert results[0]["id"] == old["id"]
+
+
+class TestDamagedIndex:
+    """A directory an older release left with memories that have no vector."""
+
+    def test_status_says_so_and_a_reindex_repairs_it(
+        self, tmp_settings: MyelinSettings
+    ) -> None:
+        damage(tmp_settings.data_dir)
+        engine = MemoryEngine(tmp_settings)
+        try:
+            status = engine.status()
+            assert status["memory_count"] == 24
+            assert status["vector_index"] == (
+                "damaged: 20 memories or summaries have no vector and cannot be "
+                "found; run `myelin reindex`"
+            )
+            with pytest.raises(DamagedIndexError, match="run `myelin reindex`"):
+                engine.recall(memory(20))
+            with pytest.raises(DamagedIndexError):
+                engine.store("The on-call rota changes every Thursday at 10:00")
+
+            engine.reindex()
+
+            assert engine.status()["vector_index"] == "ok"
+            assert engine.recall(memory(20))[0]["content"] == memory(20)
+            stored = engine.store("The on-call rota changes every Thursday at 10:00")
+            assert stored["status"] == "stored"
+        finally:
+            engine.close()
+
+    def test_a_healthy_directory_is_ok(self, engine: MemoryEngine) -> None:
+        engine.store("The on-call rota changes every Thursday at 10:00")
+
+        assert engine.status()["vector_index"] == "ok"
 
 
 class TestReindex:

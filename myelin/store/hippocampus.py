@@ -23,6 +23,7 @@ from uuid import uuid4
 import chromadb
 
 from ..config import MyelinSettings, settings
+from ..errors import DamagedIndexError
 from ..lock import DataDirLock
 from ..log import suppress_noisy_loggers
 from ..models import Memory, MemoryMetadata, RecallResult, ScoreStep
@@ -56,7 +57,7 @@ from .neocortex import SemanticNetwork
 from .perirhinal import SummaryIndex, summarise
 from .prefrontal import classify_memory_type
 from .redaction import redact
-from .reindex import finish_interrupted, index_directories, rebuild
+from .reindex import finish_interrupted, index_directories, rebuild, unreadable
 
 if TYPE_CHECKING:
     from sentence_transformers import SentenceTransformer
@@ -79,6 +80,7 @@ class _IndexCopy:
 
     clients: int = 0  # stores of this process that have the directory open
     generation: str = ""  # the mark on the directory (myelin.lock) it matches
+    unreadable: int | None = None  # records without a vector; None: not counted
 
 
 _index_copies: dict[str, _IndexCopy] = {}
@@ -199,7 +201,13 @@ class Hippocampus:
         )
 
     @contextmanager
-    def _turn(self, *, changes_vectors: bool = False) -> Iterator[None]:
+    def _turn(
+        self,
+        *,
+        searches: bool = False,
+        changes_vectors: bool = False,
+        rebuilds_index: bool = False,
+    ) -> Iterator[None]:
         """Run one operation on ChromaDB while no other process does.
 
         ChromaDB keeps the vector index in memory and never notices what
@@ -217,6 +225,12 @@ class Hippocampus:
         The copy belongs to the process, not to this store (see
         :class:`_IndexCopy`): a second store on the directory in the same
         process shares it, and sees this one's changes without reloading.
+
+        An operation that queries the index says so with *searches*.  It and
+        every operation that changes vectors is refused when the index lacks
+        vectors for stored records (see :meth:`unreadable_vectors`): ChromaDB
+        can take the process down on such an index.  Only :meth:`reindex`,
+        which repairs it, passes *rebuilds_index* instead.
         """
         with self._lock:
             shared = self._shared
@@ -230,7 +244,9 @@ class Hippocampus:
             try:
                 if outermost:
                     self._catch_up(shared)
-                if changes_vectors and not self._turn_advanced:
+                if searches or changes_vectors:
+                    self._require_whole_index()
+                if (changes_vectors or rebuilds_index) and not self._turn_advanced:
                     self._index.generation = shared.advance()
                     self._turn_advanced = True
                 yield
@@ -255,6 +271,8 @@ class Hippocampus:
                 )
             logger.info("another process changed the memories; reloading the index")
             self._release_client()
+            if index.unreadable:  # it may have been a reindex
+                index.unreadable = None
         if self._client is None:
             self._client = chromadb.PersistentClient(path=self._chroma_path)
             with _index_copies_lock:
@@ -280,6 +298,10 @@ class Hippocampus:
         with self._lock:
             if self._shared is not None:
                 self._release_client()
+                if self._index.clients == 0:
+                    # The next store loads the index from disk and looks at
+                    # it with fresh eyes.
+                    self._index.unreadable = None
 
     def warm_up(self) -> None:
         """Pre-warm embedding and reranker models with dummy inference."""
@@ -502,7 +524,7 @@ class Hippocampus:
         12. Spreading activation — entity-graph post-retrieval boost
         13. Trim to n
         """
-        with self._turn():
+        with self._turn(searches=True):
             return self._recall_impl(
                 query,
                 n_results=n_results,
@@ -1092,6 +1114,48 @@ class Hippocampus:
             findings.extend(self._summaries.scan_credentials(fix=fix))
             return findings
 
+    def unreadable_vectors(self) -> int:
+        """How many memories and summaries have no vector in the index.
+
+        Such a record is stored but cannot be found, and a search of an index
+        that lacks vectors can fail or take the process down.  Releases
+        before 0.7.0 could leave a directory like that (see
+        :mod:`myelin.store.reindex`); :meth:`reindex` repairs it.
+
+        Counted once per process, and again after another process changed an
+        index that was found damaged.
+        """
+        with self._turn():
+            return self._unreadable()
+
+    def _unreadable(self) -> int:
+        if self._shared is None:  # in-memory: no other process ever wrote it
+            return 0
+        index = self._index
+        if index.unreadable is None:
+            index.unreadable = unreadable(self._collection) + unreadable(
+                self._summaries._collection
+            )
+            if index.unreadable:
+                logger.warning(
+                    "%d records in %s have no vector; run `myelin reindex`",
+                    index.unreadable,
+                    self._settings.data_dir,
+                )
+        return index.unreadable
+
+    def _require_whole_index(self) -> None:
+        """Keep searches and changes away from an index that lacks vectors."""
+        missing = self._unreadable()
+        if missing:
+            raise DamagedIndexError(
+                f"{missing} memories or summaries in {self._settings.data_dir} "
+                f"have no vector in the index: they cannot be found, and a "
+                f"search can fail.  A release before 0.7.0 let processes that "
+                f"shared the directory overwrite each other's index.  The text "
+                f"is all still stored: run `myelin reindex` to rebuild the index."
+            )
+
     def reindex(
         self, progress: Callable[[int, int], None] | None = None
     ) -> dict[str, int]:
@@ -1105,7 +1169,7 @@ class Hippocampus:
         *progress* is called with the number of records done and the total.
         Returns how many ``memories`` and ``summaries`` were embedded.
         """
-        with self._turn(changes_vectors=True):
+        with self._turn(rebuilds_index=True):
             names = (self._coll_name, self._summaries_name)
             # ChromaDB does not remove the index files of a collection that
             # is deleted.  When the directory holds nothing but these two
@@ -1135,6 +1199,7 @@ class Hippocampus:
                 self._client, self._summaries_name, self._embedder, on_batch=on_batch
             )
             self._open_collections()
+            self._index.unreadable = 0
             for directory in replaced:
                 shutil.rmtree(directory, ignore_errors=True)
         return {"memories": memories, "summaries": summaries}

@@ -4,24 +4,19 @@ What is in progress, what comes next, and the backlog. Finished work is not list
 
 ## Where things stand (6 Dec 2026)
 
-- **Released:** 0.6.0 (on PyPI, 3 Dec 2026).
-- **On `main`, not yet released (the release PR reads 0.7.0):**
-  - Credentials: `store` blanks them out (#117, breaking), recall no longer returns ones stored earlier (#119), `myelin scan [--redact]` finds and rewrites what is on disk (#118).
-  - Recall: a cross-encoder with no preference no longer decides the ranking (#108); the entity graph is rebuilt at server start and before `myelin graph` (#112).
-  - Several processes on one data directory take turns: each finds what the others stored and none erases their vectors (#128).
-  - Backup: `myelin backup <folder>` copies a data directory while clients keep running (#124).
-  - MCP: tool results arrive as plain JSON instead of JSON inside a string (#126).
-  - Docs: agent instructions and examples for Copilot and Claude Code (#115); README images show on PyPI (#121); when Claude Code starts a server (#123, #125).
-  - Not in the release notes: the regression gate split over parallel jobs (#107) with its own release workflow (#114); the unit suite in 2 minutes (#110); the PR-title check (#111); the repo's own MCP server for Claude Code (#113) with shared settings under `.claude/` (#120); contributor docs (#116); the container's terminal runs this checkout on `~/.myelin-dev` (#127).
-- **Open branches:** `chore/claude-myelin-permissions` (Claude Code may recall and store through the repository's server without asking; this plan update).
+- **Released:** 0.7.0 (6 Dec 2026): credentials are blanked out on store, on recall and on disk; `myelin backup`; processes that share a data directory take turns. `CHANGELOG.md` has the list.
+- **On `main`, not yet released:** nothing.
+- **Open branches, bottom first:** `feat/reindex` (`myelin reindex` rebuilds the vector index from the stored text), then `fix/damaged-index-report` on top of it (a directory damaged by 0.6.0 or older is reported and not searched; this plan update).
+- **Worth releasing as soon as both are merged.** 0.7.0 loses no more vectors, but on a directory that an older release damaged, its recall can fail or end the server process, and nothing in 0.7.0 says why (see "A vector index damaged by 0.6.0 or older" below).
 
 ## Next up, in order
 
 One branch and one PR into `main` per item.
 
 1. **Several processes on one data directory: what is left.** Until `fix/shared-data-directory` a process never saw what another one stored, and two that both wrote could erase each other's vectors (found on 5 Dec 2026; every release up to 0.6.0 has it). Now they take turns; "Things to keep an eye on" says how. Each of these is its own PR:
-   - `myelin status` reports a directory that an older release already damaged: records the database lists whose vector cannot be read.
-   - A command that embeds those records again. Their text is still in the database.
+   - `myelin reindex` holds the turn while it embeds: about a minute per 5,000 short memories, during which the other processes' calls wait and give up after 60 seconds. Reading the text in one turn, embedding outside it and swapping the collections in during a second turn (if nothing changed meanwhile) would cut the wait to seconds.
+   - A tool call that gives up waiting for the directory reaches an MCP client as "Error executing tool recall" and nothing else: the SDK passes on the text of a `ToolError` only. `_track` in `mcp.py` converts `DamagedIndexError`; `DataDirLockedError` needs the same, and the other errors a user can act on should be listed.
+   - The server could look at the index when it starts and log damage then, instead of at the first recall or store.
    - Recall holds the turn for its whole pipeline, including the cross-encoder, which needs nothing from ChromaDB. Giving the turn back before reranking would let another process in sooner. Measure first: a recall takes about 0.2 seconds.
    - Two processes that store in turns each reload the index before every call (0.1 seconds at 5,000 memories, 0.5 at 30,000). Fine for editors, slow for two imports at once. Only worth work if somebody does that.
 2. **Checks nobody runs yet.** Listed on 6 Dec 2026, after the worst bug so far (vectors lost between processes, in every release) was found by trying `myelin backup` by hand and not by a test or a benchmark. The gate shows that recall did not get worse; none of these is covered by it. Each is its own PR, most valuable first:
@@ -30,6 +25,7 @@ One branch and one PR into `main` per item.
    - **Two real servers on one directory.** The shared-directory tests run two stores with a stand-in embedding model. Nothing runs two `myelin serve` processes with the real models, the three SQLite stores and the decay timer against one directory (`tests/test_mcp_integration.py` starts one).
    - **Latency on a real directory.** The weekly latency job uses in-memory ChromaDB, which takes no turn and never reloads, and nothing compares its numbers with the week before. Add a case on a directory on disk and one for the first call after another process stored. The README's latency table is from the same April run.
    - **Size.** Nothing goes past 1,000 memories. Measure 10,000 and 50,000 once: store rate, recall latency, index reload, backup time, memory use.
+   - **A directory that two real old-release processes damaged.** The tests put older index files back, which gives the quiet kind of damage (memories not found). The kind that makes ChromaDB crash was only produced by hand (see "A vector index damaged by 0.6.0 or older"); a test for it needs a fixture directory and a subprocess.
    - Platforms and Python versions are under item 9. Coverage is 91% (6 Dec 2026), lowest in `cli.py` (72%) and `mcp.py` (76%).
 3. **A sweep before more features.** Read-only review first, findings listed here, then one PR per change. A `refactor:` must leave recall results identical (compare every result and score for the production scenario's queries before and after).
    - Layout and naming. Known so far:
@@ -80,11 +76,17 @@ One branch and one PR into `main` per item.
 - **How `myelin backup` stays consistent.** It takes a turn like every other process (next entry), so none of them writes during the copy. For processes of older releases, which do not take turns, it also holds the write lock of ChromaDB's database while it copies the index files, and copies them again if they changed meanwhile. That rests on ChromaDB saving its index files before it records the save in its database (traced with 1.5.9; 833 backups taken while another process wrote all opened complete). Re-check the order when ChromaDB's major version changes.
 - **How processes share a data directory (`myelin/lock.py`, `Hippocampus._turn`).** ChromaDB's embedded client assumes it is alone: it loads the vector index once, never applies what another process writes, and saves its own copy over the files every 1000 records. So every operation on ChromaDB holds a lock file (`myelin.lock`), and a process that finds another one changed vectors closes its ChromaDB client and opens it again before it does anything.
   - Rests on, measured with ChromaDB 1.5.9: closing the last client on a directory drops the index from memory and writes nothing; opening one loads the files and replays the log. Re-check both when ChromaDB's major version changes; `tests/store/test_shared_directory.py` runs two real processes past an index save.
-  - Every code path that touches the collections must be inside `_turn`, with `changes_vectors=True` when it adds, replaces or removes vectors. The benchmarks reach into `_collection` directly; they run alone on their own directory.
+  - Every code path that touches the collections must be inside `_turn`, with `changes_vectors=True` when it adds, replaces or removes vectors and `searches=True` when it queries the index. The benchmarks reach into `_collection` directly; they run alone on their own directory.
   - One store per directory per process. ChromaDB shares one index copy between all clients of a process, so a second store (or one dropped without `close()`) keeps it from reloading; the store raises an error then instead of going on with a stale copy.
   - A process running 0.6.0 or older does not take turns. The README tells users to restart every client after an upgrade; nothing detects one that was not.
   - The lock is `flock` / `msvcrt.locking`. Across machines on a network filesystem it may not hold, which is why the README now says one machine at a time for a shared drive.
-  - Windows: CI runs the lock, backup and shared-directory tests there (job "Data directory on Windows", added with the fix). Nothing else of the suite has ever run on Windows.
+  - Windows: CI runs the lock, backup, shared-directory, reindex and damaged-index tests there (job "Data directory on Windows"). Nothing else of the suite has ever run on Windows.
+- **A vector index damaged by 0.6.0 or older (`myelin/store/reindex.py`).** Measured on 6 Dec 2026 by running processes that take no turns, as those releases did, with ChromaDB 1.5.9.
+  - How it happens: one editor stores; another, which has had the directory open for a while, only recalls. Recall writes access counts, and after enough of them ChromaDB saves the second editor's copy of the index, which lacks the first one's memories. Neither editor sees an error. Two editors that both store, or one that forgets, fail loudly in the other (`Error finding id`) and left the directory whole in every run.
+  - What it looks like: memories the database lists but the index has no vector for. They are never found. A search for some dozens of results raises `Error finding id`, and one for as many results as there are records ended the process (heap corruption inside ChromaDB). Recall asks for exactly that on a small store.
+  - What Myelin does: before a process first searches or changes the index it reads every vector back (about a second per 20,000 records, for each of the two collections). If any is missing, recall, store and forget raise `DamagedIndexError`, `status` says so, and `myelin reindex` rebuilds both collections from the text. The verdict is kept for the life of the process; a process that found damage looks again after another one changed the index.
+  - Not covered: an index with vectors for records the database no longer has. No run produced one.
+  - `reindex` builds each collection beside the old one and swaps them by renaming; a store that opens finishes or undoes an interrupted swap (`finish_interrupted`). ChromaDB leaves a deleted collection's index directory on disk, so `reindex` removes the old ones itself, and only when the directory holds nothing but Myelin's two collections.
 - **ChromaDB advisories.** Four open advisories with no patched release (GHSA-f4j7-r4q5-qw2c, GHSA-36p7-vc44-83pf, GHSA-2wm9-hf6c-p5cr, GHSA-xph7-9rjv-w5fr) are allow-listed in `ci.yml` because they are in ChromaDB's HTTP server and Myelin only uses the embedded client. Drop each entry when ChromaDB ships a fix; never add a server or `HttpClient` code path without revisiting.
 - **Timezones.** A memory's day is the local day on the machine that stored it. A data directory shared across timezones therefore mixes local days; fine for one person, approximate for a distributed team.
 - **`debug-recall` still counts as an access.** It calls the same recall as everything else, which raises `access_count` and `last_accessed` of the memories it returns, so diagnosing a query makes those memories look used. It does not reinforce co-access links or touch pins.

@@ -453,8 +453,15 @@ class MemoryEngine:
 
         hc = self.hippocampus
         net = self.neocortex
+        missing = hc.unreadable_vectors()
         return {
             "memory_count": hc.count(),
+            "vector_index": (
+                f"damaged: {missing} memories or summaries have no vector and "
+                f"cannot be found; run `myelin reindex`"
+                if missing
+                else "ok"
+            ),
             "pinned_count": self.thalamus.pinned_count(),
             "entity_count": net.entity_count(),
             "relationship_count": net.relationship_count(),

@@ -105,6 +105,7 @@ jobs:
           uv run pytest -q --tb=short
           tests/test_lock.py tests/test_backup.py
           tests/store/test_shared_directory.py tests/store/test_reindex.py
+          tests/store/test_damaged_index.py
 
   # ── Build ─────────────────────────────────────────────────────────────────
   # Verifies the package builds cleanly and uploads the artifacts so the

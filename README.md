@@ -770,7 +770,7 @@ While Myelin is pre-1.0, the middle number is the major version: a `0.X.0` relea
 
 1. Read the **⚠ BREAKING CHANGES** entries in the [changelog](CHANGELOG.md) for every release you are skipping. Each one says what changed and what to do.
 2. Back up your data directory: `myelin backup <folder>` (see [Backup](#backup)). If the release you have installed does not know that command yet, upgrade first and run it before you restart your editor: it opens no store, so nothing is migrated before the copy is made.
-3. Upgrade, then run `myelin status`: `schema_version` should equal `schema_version_supported`.
+3. Upgrade, then run `myelin status`: `schema_version` should equal `schema_version_supported`, and `vector_index` should read `ok` (if it does not, see [Rebuilding the vector index](#rebuilding-the-vector-index)).
 
 ### Data migrations
 
@@ -808,7 +808,7 @@ myelin reindex
 
 embeds every memory and summary again and builds the vector index anew from the stored text. Ids, text, metadata, access counts, pins and the entity graph stay as they are. Use it when:
 
-- **A release before 0.7.0 damaged the index.** Those releases let two editors on one data directory overwrite each other's index. Afterwards some memories are stored but never found, and a recall can fail with `Error finding id` or stop the server. The text of every memory is still there, and `myelin reindex` gives each one its vector back.
+- **A release before 0.7.0 damaged the index.** Those releases let two editors on one data directory overwrite each other's index, after which some memories are stored but have no vector: they are never found, and searching such an index can fail or stop the server. `myelin status` then reports `"vector_index": "damaged: ..."`, and recall and store answer with an error that names this command instead of searching. The text of every memory is still there, and `myelin reindex` gives each one its vector back.
 - **The embedding model changed** (next section).
 
 Back up first (`myelin backup <folder>`). The old index stays in place until the new one is complete, so a run that is interrupted changes nothing. Other clients wait while it runs and give up after a minute. It takes about a minute per 5,000 short memories on a laptop CPU and longer for long documents, so run a large one while your editors are idle.

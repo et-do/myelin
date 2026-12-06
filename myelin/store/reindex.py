@@ -23,12 +23,43 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+from chromadb.errors import InternalError
+
 # The new collection while it is being filled, and the old one for the moment
 # between the two renames that swap them.
 BUILDING = ".reindexing"
 REPLACED = ".replaced"
 
 _BATCH = 256
+_CHECK_BATCH = 1000
+
+
+def unreadable(collection: Any) -> int:
+    """How many records of *collection* have no vector that can be read back.
+
+    Reading a vector by id is what tells: ChromaDB counts and lists records
+    from its database, so a record without a vector looks like any other
+    until something asks the index for it.  It takes about a second per
+    20,000 records.
+    """
+    ids = collection.get(include=[])["ids"]
+    return sum(
+        _unreadable_among(collection, ids[start : start + _CHECK_BATCH])
+        for start in range(0, len(ids), _CHECK_BATCH)
+    )
+
+
+def _unreadable_among(collection: Any, ids: list[str]) -> int:
+    try:
+        collection.get(ids=ids, include=["embeddings"])
+        return 0
+    except InternalError:  # "Error finding id", "Error getting embedding"
+        if len(ids) == 1:
+            return 1
+        half = len(ids) // 2
+        return _unreadable_among(collection, ids[:half]) + _unreadable_among(
+            collection, ids[half:]
+        )
 
 
 def rebuild(
