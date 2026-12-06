@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -944,6 +945,57 @@ class TestTemporalRecallForOrdinaryMemories:
 
         results = engine.recall("what did we decide about search yesterday")
         assert results[0]["id"] == old["id"]
+
+
+class TestReindex:
+    STAGING = "The staging database is restored from the nightly snapshot at 04:00 UTC"
+    CACHE = "Search results are cached in Redis for ten minutes"
+
+    def test_everything_that_refers_to_a_memory_still_fits(
+        self, engine: MemoryEngine
+    ) -> None:
+        staging = engine.store(self.STAGING, project="ops")
+        engine.store(self.CACHE, project="search")
+        engine.pin(staging["id"], label="ops")
+        engine.recall("when is staging restored")
+
+        report = engine.reindex()
+
+        assert report["memories"] == 2
+        assert report["summaries"] == 2
+        assert report["embedding_model"] == engine.cfg.embedding_model
+        assert report["seconds"] >= 0
+        status = engine.status()
+        assert status["memory_count"] == 2
+        assert status["pinned_count"] == 1
+        assert status["schema_version"] == status["schema_version_supported"]
+        top = engine.recall("when is staging restored")[0]
+        assert top["id"] == staging["id"]
+        assert top["content"] == self.STAGING
+        assert top["pinned"] is True
+        assert top["access_count"] >= 1  # the recall before the reindex
+        cached = engine.recall("how long are search results cached", project="search")
+        assert cached[0]["content"] == self.CACHE
+
+    def test_the_same_model_gives_the_same_vectors(self, engine: MemoryEngine) -> None:
+        """So a reindex of a healthy directory changes no recall result."""
+        import numpy as np
+
+        for note in (self.STAGING, self.CACHE, "Deploys need two approvals"):
+            engine.store(note)
+
+        def vectors() -> dict[str, Any]:
+            stored = engine.hippocampus._collection.get(include=["embeddings"])
+            return dict(zip(stored["ids"], stored["embeddings"]))
+
+        before = vectors()
+
+        engine.reindex()
+
+        after = vectors()
+        assert after.keys() == before.keys()
+        for memory_id, vector in before.items():
+            assert np.allclose(after[memory_id], vector, atol=1e-6)
 
 
 class TestBackup:

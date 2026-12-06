@@ -106,6 +106,27 @@ class TestCmdBackup:
         assert [p.name for p in dest.iterdir()] == ["last-week.txt"]
 
 
+class TestCmdReindex:
+    def test_says_what_was_rebuilt(
+        self,
+        engine: MemoryEngine,
+        tmp_settings: MyelinSettings,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        engine.store("The release branch is cut on the first Monday of the month")
+        engine.close()
+
+        with patch("sys.argv", ["myelin", "reindex"]):
+            main()
+
+        out = capsys.readouterr().out
+        assert f"Rebuilt the vector index of {tmp_settings.data_dir}" in out
+        assert "1 memories and 1 summaries" in out
+        assert f"embedded with {tmp_settings.embedding_model}" in out
+        found = engine.recall("when is the release branch cut")
+        assert found[0]["content"].startswith("The release branch is cut")
+
+
 class TestCmdScan:
     TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
 

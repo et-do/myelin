@@ -523,6 +523,7 @@ myelin decay        # Prune stale memories
 myelin consolidate  # Replay episodes into semantic network
 myelin scan         # Find credentials in stored memories (--redact blanks them out)
 myelin backup ~/myelin-backup  # Copy the whole data directory; clients may keep running
+myelin reindex      # Embed every memory again and rebuild the vector index
 myelin export out.json      # Export all memories to JSON
 myelin import out.json      # Import memories from JSON
 myelin export-md ./exports/ # Export memories as Markdown files with YAML frontmatter
@@ -799,11 +800,22 @@ Copying the data directory by hand is only safe while no client is running, beca
 
 `myelin export backup.json` followed by `myelin import backup.json` is a portable alternative for moving memories between machines or into a fresh directory. It re-embeds the content and keeps project, scope, type, tags and `agent_id`, but not access counts, timestamps, pins or the entity graph.
 
+### Rebuilding the vector index
+
+```bash
+myelin reindex
+```
+
+embeds every memory and summary again and builds the vector index anew from the stored text. Ids, text, metadata, access counts, pins and the entity graph stay as they are. Use it when:
+
+- **A release before 0.7.0 damaged the index.** Those releases let two editors on one data directory overwrite each other's index. Afterwards some memories are stored but never found, and a recall can fail with `Error finding id` or stop the server. The text of every memory is still there, and `myelin reindex` gives each one its vector back.
+- **The embedding model changed** (next section).
+
+Back up first (`myelin backup <folder>`). The old index stays in place until the new one is complete, so a run that is interrupted changes nothing. Other clients wait while it runs and give up after a minute. It takes about a minute per 5,000 short memories on a laptop CPU and longer for long documents, so run a large one while your editors are idle.
+
 ### Embedding model changes
 
-Myelin records the embedding model version in ChromaDB metadata. If a future release changes the default embedding model, existing vectors would need re-encoding to maintain recall quality. This has not happened yet — `all-MiniLM-L6-v2` has been the model since v0.1.0.
-
-When a model change does ship, the release notes will include migration instructions. The safe path is always: `myelin export` → upgrade → `myelin import` (re-encodes all content with the new model).
+Myelin records the embedding model in ChromaDB metadata. Vectors from one model mean nothing to another, so after a change of model, whether a release changes the default or you set `MYELIN_EMBEDDING_MODEL`, run `myelin reindex`: it embeds everything again with the model in use. The default has not changed yet: `all-MiniLM-L6-v2` has been the model since v0.1.0.
 
 ---
 
