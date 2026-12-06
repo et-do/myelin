@@ -32,14 +32,17 @@ class WordHashEmbedder:
     nothing to what these tests are about.
     """
 
+    def __init__(self, dimensions: int = _DIMENSIONS) -> None:
+        self._dimensions = dimensions
+
     def encode(self, sentences: Any, **_: Any) -> Any:
         single = isinstance(sentences, str)
         texts = [sentences] if single else list(sentences)
-        vectors = np.zeros((len(texts), _DIMENSIONS), dtype="float32")
+        vectors = np.zeros((len(texts), self._dimensions), dtype="float32")
         for row, text in enumerate(texts):
             for word in re.findall(r"[a-z0-9]+", text.lower()):
                 digest = hashlib.sha256(word.encode()).digest()
-                vectors[row, int.from_bytes(digest[:4], "big") % _DIMENSIONS] += 1.0
+                vectors[row, int.from_bytes(digest[:4], "big") % self._dimensions] += 1
             vectors[row] /= np.linalg.norm(vectors[row]) or 1.0
         return vectors[0] if single else vectors
 

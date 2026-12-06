@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -613,6 +615,35 @@ class MemoryEngine:
         :class:`myelin.backup.BackupError` when no backup could be made.
         """
         return backup_data_dir(self.cfg.data_dir, Path(dest))
+
+    def reindex(
+        self, progress: Callable[[int, int], None] | None = None
+    ) -> dict[str, Any]:
+        """Embed every memory again and build the vector index anew.
+
+        Repairs a data directory whose index an older release damaged (some
+        memories have no vector any more, and searching fails or takes the
+        process down) and applies a changed embedding model.  Text, metadata
+        and ids are kept, so pins, co-access links and the entity graph still
+        fit.  Other processes on the directory wait until it is done.
+
+        *progress* is called with the number of records done and the total.
+        Returns ``memories``, ``summaries``, ``embedding_model``, ``seconds``.
+        """
+        started = time.monotonic()
+        report = self.hippocampus.reindex(progress)
+        seconds = round(time.monotonic() - started, 1)
+        logger.info(
+            "reindexed %d memories and %d summaries in %s s",
+            report["memories"],
+            report["summaries"],
+            seconds,
+        )
+        return {
+            **report,
+            "embedding_model": self.cfg.embedding_model,
+            "seconds": seconds,
+        }
 
     def consolidate(self) -> dict[str, Any]:
         """Replay episodic memories into the semantic network (CLS)."""

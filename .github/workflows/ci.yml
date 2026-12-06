@@ -85,9 +85,10 @@ jobs:
 
   # ── Windows ───────────────────────────────────────────────────────────────
   # Processes that share a data directory take turns through a file lock,
-  # which is a different system call on Windows (myelin/lock.py), and a
-  # backup copies files that other processes have open.  Only the tests of
-  # those run here; the rest of the suite runs on Linux.  They load no model.
+  # which is a different system call on Windows (myelin/lock.py), a backup
+  # copies files that other processes have open, and a reindex deletes index
+  # files.  Only the tests of those run here; the rest of the suite runs on
+  # Linux.  They load no model.
   windows:
     name: Data directory on Windows
     runs-on: windows-latest
@@ -103,7 +104,7 @@ jobs:
         run: >-
           uv run pytest -q --tb=short
           tests/test_lock.py tests/test_backup.py
-          tests/store/test_shared_directory.py
+          tests/store/test_shared_directory.py tests/store/test_reindex.py
 
   # ── Build ─────────────────────────────────────────────────────────────────
   # Verifies the package builds cleanly and uploads the artifacts so the

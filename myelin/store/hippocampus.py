@@ -10,11 +10,13 @@ metadata for filtered retrieval. Handles:
 from __future__ import annotations
 
 import logging
+import shutil
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -54,6 +56,7 @@ from .neocortex import SemanticNetwork
 from .perirhinal import SummaryIndex, summarise
 from .prefrontal import classify_memory_type
 from .redaction import redact
+from .reindex import finish_interrupted, index_directories, rebuild
 
 if TYPE_CHECKING:
     from sentence_transformers import SentenceTransformer
@@ -157,11 +160,13 @@ class Hippocampus:
             # store gets collections of its own.
             self._client = client or chromadb.EphemeralClient()
             self._coll_name = f"memories_{uuid4().hex[:12]}"
+            self._summaries_name = self._coll_name.replace("memories", "summaries")
             self._open_collections()
             migrate(self._collection)
         else:
             self._settings.ensure_dirs()
             self._coll_name = "memories"
+            self._summaries_name = "summaries"
             self._chroma_path = str(self._settings.data_dir / "chroma")
             with _index_copies_lock:
                 self._index = _index_copies.setdefault(self._chroma_path, _IndexCopy())
@@ -176,6 +181,9 @@ class Hippocampus:
                 raise
 
     def _open_collections(self) -> None:
+        if self._shared is not None:
+            # A reindex of an earlier process may have been stopped half way.
+            finish_interrupted(self._client, (self._coll_name, self._summaries_name))
         self._collection = self._client.get_or_create_collection(
             name=self._coll_name,
             metadata={
@@ -187,7 +195,7 @@ class Hippocampus:
         self._summaries = SummaryIndex(
             self._client,
             self._embedder,
-            collection_name=self._coll_name.replace("memories", "summaries"),
+            collection_name=self._summaries_name,
         )
 
     @contextmanager
@@ -1083,6 +1091,53 @@ class Hippocampus:
                 )
             findings.extend(self._summaries.scan_credentials(fix=fix))
             return findings
+
+    def reindex(
+        self, progress: Callable[[int, int], None] | None = None
+    ) -> dict[str, int]:
+        """Embed every memory and summary again and build the vector index anew.
+
+        For a directory whose index no longer matches what is stored (see
+        :mod:`myelin.store.reindex`) and after a change of embedding model.
+        Text, metadata and ids stay as they are.  Other processes on the
+        directory wait until it is done and then load the new index.
+
+        *progress* is called with the number of records done and the total.
+        Returns how many ``memories`` and ``summaries`` were embedded.
+        """
+        with self._turn(changes_vectors=True):
+            names = (self._coll_name, self._summaries_name)
+            # ChromaDB does not remove the index files of a collection that
+            # is deleted.  When the directory holds nothing but these two
+            # collections, every index directory in it is about to be one.
+            replaced: set[Path] = set()
+            if self._shared is not None:
+                found = {c.name for c in self._client.list_collections()}
+                if found <= set(names):
+                    replaced = index_directories(Path(self._chroma_path))
+            total = sum(int(self._client.get_collection(n).count()) for n in names)
+            done = 0
+
+            def on_batch(size: int) -> None:
+                nonlocal done
+                done += size
+                if progress is not None:
+                    progress(done, total)
+
+            memories = rebuild(
+                self._client,
+                self._coll_name,
+                self._embedder,
+                metadata={"embedding_model": self._settings.embedding_model},
+                on_batch=on_batch,
+            )
+            summaries = rebuild(
+                self._client, self._summaries_name, self._embedder, on_batch=on_batch
+            )
+            self._open_collections()
+            for directory in replaced:
+                shutil.rmtree(directory, ignore_errors=True)
+        return {"memories": memories, "summaries": summaries}
 
     def get_by_ids(self, ids: list[str]) -> list[Memory]:
         """Retrieve specific memories by ID (used by thalamic buffer)."""

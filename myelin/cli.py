@@ -237,6 +237,23 @@ def cmd_backup(args: argparse.Namespace, engine: MemoryEngine) -> None:
     )
 
 
+def cmd_reindex(_args: argparse.Namespace, engine: MemoryEngine) -> None:
+    """Embed every memory again and build the vector index anew."""
+
+    def show(done: int, total: int) -> None:
+        print(f"\r{done} of {total} embedded", end="", file=sys.stderr, flush=True)
+
+    watching = sys.stderr.isatty()
+    report = engine.reindex(show if watching else None)
+    if watching:
+        print(file=sys.stderr)
+    print(
+        f"Rebuilt the vector index of {engine.cfg.data_dir}: "
+        f"{report['memories']} memories and {report['summaries']} summaries "
+        f"embedded with {report['embedding_model']} in {report['seconds']} s."
+    )
+
+
 def cmd_serve(_args: argparse.Namespace, _engine: MemoryEngine) -> None:
     from .mcp import main as serve_main
 
@@ -688,6 +705,12 @@ def main() -> None:
     )
     p_backup.add_argument("dest", help="Folder to create; must not exist or be empty")
 
+    sub.add_parser(
+        "reindex",
+        help="Embed every memory again and rebuild the vector index "
+        "(repairs a damaged index, applies a new embedding model)",
+    )
+
     p_graph = sub.add_parser(
         "graph", help="Serve interactive entity graph in the browser"
     )
@@ -884,6 +907,7 @@ def main() -> None:
         "scan": cmd_scan,
         "graph": cmd_graph,
         "backup": cmd_backup,
+        "reindex": cmd_reindex,
         "export": cmd_export,
         "import": cmd_import,
         "export-md": cmd_export_md,
