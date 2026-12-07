@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.8.0](https://github.com/et-do/myelin/compare/v0.7.0...v0.8.0) (2026-12-07)
+
+
+### Features
+
+* myelin reindex embeds every memory again and rebuilds the vector index ([#130](https://github.com/et-do/myelin/issues/130)) ([23a1caf](https://github.com/et-do/myelin/commit/23a1caf07fcc95b235cddbdfc66a1f3fa2b0a682))
+
+
+### Bug Fixes
+
+* a data directory that an older release damaged says so and is not searched, instead of failing or crashing on recall ([#132](https://github.com/et-do/myelin/issues/132)) ([2c7a2bf](https://github.com/et-do/myelin/commit/2c7a2bf148eb44a1464c60245cf3912de8ded825))
+* a recall result is one line that starts with the memory text, so a client's preview shows what was found ([#133](https://github.com/et-do/myelin/issues/133)) ([1125635](https://github.com/et-do/myelin/commit/1125635cb37df17e0f92f536599380424aee949c))
+* recall and store no longer fail with "Nothing found on disk" ([#134](https://github.com/et-do/myelin/issues/134)) ([24a0b20](https://github.com/et-do/myelin/commit/24a0b202898d51a73d65e10e51a9fe6dfe85ce00))
+
 ## [0.7.0](https://github.com/et-do/myelin/compare/v0.6.0...v0.7.0) (2026-12-06)
 
 
