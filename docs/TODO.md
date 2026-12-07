@@ -10,8 +10,8 @@ What is in progress, what comes next, and the backlog. Finished work is not list
   - Recall and store no longer fail with "Nothing found on disk" on Windows and macOS, where ChromaDB's index cache was too small for a store's two collections (#134).
   - A data directory that 0.6.0 or older damaged is reported and not searched, instead of failing or crashing on recall (#132).
   - A recall result is one line that starts with the memory text (#133).
-- **Open branch:** `chore/restore-reindex-verdict`. `main` fails two tests, on Linux and on Windows: a line that tells a process its index is whole after a reindex was dropped when #132 was updated with `main`. The branch puts it back (and carries this plan update).
-- **Worth releasing as soon as that is merged and `main` is green.** On Windows and macOS about one data directory in forty fails on every other call in every release so far, and on a directory that an older release damaged, 0.7.0's recall can fail or end the server process (both under "Things to keep an eye on").
+- **Open branch:** `chore/structure-findings` (the structure review under item 3; this plan update).
+- **Worth releasing now** (`main` is green again since #135). On Windows and macOS about one data directory in forty fails on every other call in every release so far, and on a directory that an older release damaged, 0.7.0's recall can fail or end the server process (both under "Things to keep an eye on").
 
 ## Next up, in order
 
@@ -35,10 +35,23 @@ One branch and one PR into `main` per item.
    - Layout and naming. Known so far:
      - `Neocortex` is the cross-encoder (`recall/reranker.py`, settings `neocortex_*`), while `store/neocortex.py` is the entity graph (`SemanticNetwork`): one name, two things.
      - `HebbianTracker` owns a database file but lives in `recall/activation.py`; `store/` also holds text processing that stores nothing (`amygdala`, `chunking`, `entorhinal`, `prefrontal`, `redaction`, `consolidation`).
-     - `store/hippocampus.py` has 1,440 lines and `cli.py` 994.
      - `background.py` holds one class; `scripts/` holds one file.
      - The package sits at the repository root. Decide between that and a `src/` layout once, and write down why.
      - The brain-region names are the product's vocabulary. Decide whether every module keeps one or whether helpers get plain names; `docs/architecture.md` should carry the mapping either way.
+   - Structure, measured on 7 Dec 2026:
+     - `Hippocampus` is one class of 1,441 lines and 39 methods that does five jobs: the recall pipeline (730 lines), storing (201), the ChromaDB connection and the turns between processes (174), maintenance such as reindex and the damage check (159), forgetting and plain reads (104). Its file went from 1,246 lines at 0.6.0 to 1,572 in four days: every fix went into the same class.
+     - `store` and `recall` import each other (five import lines one way, one the other).
+     - 22 of 305 functions are longer than 60 lines: `obsidian.export` 304, `cli.main` 252 (every command's arguments), `_inject_gist_results` 167, `_store_impl` 134, `MemoryEngine.store` 130.
+     - Tests and benchmarks reach the store's private attributes (`_collection`, `_client`, `_summaries`) in 42 places, so moving one of them breaks tests that have nothing to do with the move.
+     - ChromaDB's objects are typed `Any` (33 uses in `hippocampus.py`), so mypy checks nothing in the code that broke most often.
+     - Nothing stops growth: ruff runs `E, F, I, N, UP, RUF` and no size or complexity rule.
+   - Proposed order for the structure, each its own `refactor:` PR with identical recall results:
+     1. A public way for tests and benchmarks to write and read records, then ruff's `SLF001` (private member access) everywhere but the store's own tests. It comes first because it is what makes the next two cheap.
+     2. The ChromaDB directory as a class of its own in `store/`: client, collections, `_turn`, reloading, the damage check, reindex. Those 330 lines are where the bugs of 5 to 7 Dec were. `Hippocampus` then holds no client.
+     3. The recall pipeline to `recall/`, as a class that is given that directory, the embedder and the reranker. `store` then no longer imports `recall`, and `Hippocampus` is about 450 lines of storing, forgetting and reading.
+     4. `cli.py` as a package, each command's arguments beside its function.
+     5. A ratchet: ruff's `PLR0915` and `C901` set at today's worst values and lowered as functions are split.
+     6. The names (above) last, because they touch every file.
    - The MCP surface: tool annotations (`readOnlyHint`, `destructiveHint`) and `isError` on rejections, both in the backlog below; `"reason": null` in every store result.
    - The README has about 800 lines. Decide what moves to `docs/`.
    - The backlog below has 43 unscheduled entries. Delete the ones nobody will build.
