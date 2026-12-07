@@ -41,10 +41,11 @@ def make_room() -> None:
         import ctypes
 
         # The C runtime ChromaDB asks.  Its ceiling is 2048.
+        # The underscores are the C runtime's own names for these functions.
         runtime = ctypes.windll.msvcrt
-        if runtime._getmaxstdio() < 2048:
-            runtime._setmaxstdio(2048)
-        limit = int(runtime._getmaxstdio())
+        if runtime._getmaxstdio() < 2048:  # noqa: SLF001
+            runtime._setmaxstdio(2048)  # noqa: SLF001
+        limit = int(runtime._getmaxstdio())  # noqa: SLF001
     else:
         import resource
 

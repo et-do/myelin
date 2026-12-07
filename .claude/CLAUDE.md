@@ -128,6 +128,10 @@ release-please builds the changelog from squash-commit **titles** only.
   operation. The MCP server, the CLI and the benchmarks call it; none of them
   opens a store or re-implements an operation. New behaviour goes in the
   engine and is tested there (`tests/test_engine.py`, `engine` fixture).
+- Nothing outside `myelin/store/` reaches into the store's collections or
+  other private attributes (ruff's `SLF001`; tests are exempt, but only the
+  store's own tests use that). Bulk loads go through `load_embedded`, raw
+  reads through `dump`, metadata changes through `update_metadata`.
 
 ## The `myelin` MCP server in this repository
 

@@ -72,19 +72,6 @@ def save_index_every(data_dir: Path, records: int) -> None:
     client.close()
 
 
-def unreadable_vectors(store: Hippocampus) -> int:
-    """How many stored records have no vector that can be read back."""
-    collection = store._collection
-    unreadable = 0
-    for record_id in collection.get(include=[])["ids"]:
-        try:
-            found = collection.get(ids=[record_id], include=["embeddings"])
-            unreadable += len(found["embeddings"]) != 1
-        except Exception:
-            unreadable += 1
-    return unreadable
-
-
 def main() -> None:
     store = open_store(Path(sys.argv[1]))
     reloads = 0
@@ -114,7 +101,7 @@ def main() -> None:
                 case "count":
                     answer = {"count": store.count()}
                 case "unreadable":
-                    answer = {"unreadable": unreadable_vectors(store)}
+                    answer = {"unreadable": store.unreadable_vectors()}
                 case other:
                     answer = {"error": f"unknown command {other!r}"}
         except Exception as exc:

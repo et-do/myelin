@@ -66,7 +66,15 @@ target-version = "py311"
 line-length = 88
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "N", "UP", "RUF"]
+# SLF001: nothing reaches into another object's private attributes.  Code that
+# does breaks when the object is reorganised, though nothing about it changed.
+select = ["E", "F", "I", "N", "UP", "RUF", "SLF001"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests may look inside what they test.
+"tests/**" = ["SLF001"]
+# Times the steps of a recall one by one, which nothing public offers.
+"benchmarks/profile_recall.py" = ["SLF001"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -14,11 +14,7 @@ from myelin.config import MyelinSettings
 from myelin.store import hippocampus as hippocampus_module
 from myelin.store.hippocampus import Hippocampus
 from tests.store.damaged_directory import damage
-from tests.store.peer_process import (
-    WordHashEmbedder,
-    open_store,
-    unreadable_vectors,
-)
+from tests.store.peer_process import WordHashEmbedder, open_store
 from tests.store.test_shared_directory import Peer
 
 COFFEE = "The office coffee machine is descaled on the first Friday of each month"
@@ -28,11 +24,6 @@ DEPLOY_KEY = "The deploy key for the staging cluster is rotated every 30 days"
 @pytest.fixture()
 def data_dir(tmp_path: Path) -> Path:
     return tmp_path / "data"
-
-
-def _records(collection: Any) -> list[tuple[str, str, dict[str, Any]]]:
-    got = collection.get(include=["documents", "metadatas"])
-    return sorted(zip(got["ids"], got["documents"], got["metadatas"]))
 
 
 def _collections(data_dir: Path) -> list[str]:
@@ -51,26 +42,25 @@ class TestADamagedDirectory:
     def test_every_memory_is_found_again(self, data_dir: Path) -> None:
         texts = damage(data_dir)
         store = open_store(data_dir)
-        assert unreadable_vectors(store) == 10  # the damage is real
+        assert store.unreadable_vectors() == 20  # the damage is real
 
         report = store.reindex()
 
         assert report == {"memories": 24, "summaries": 24}
-        assert unreadable_vectors(store) == 0
+        whole = store.dump(vectors=True)  # raises if a vector cannot be read
+        assert len(whole["memories"]) == len(whole["summaries"]) == 24
         for text in texts:
             assert store.recall(text)[0].memory.content == text
 
     def test_ids_text_and_metadata_stay_as_they_are(self, data_dir: Path) -> None:
         damage(data_dir)
         store = open_store(data_dir)
-        memories = _records(store._collection)
-        summaries = _records(store._summaries._collection)
+        before = store.dump()
         version = store.schema_version
 
         store.reindex()
 
-        assert _records(store._collection) == memories
-        assert _records(store._summaries._collection) == summaries
+        assert store.dump() == before
         assert store.schema_version == version
         assert _collections(data_dir) == ["memories", "summaries"]
 
@@ -161,8 +151,8 @@ class TestAnotherEmbeddingModel:
         assert other.recall("when is the coffee machine descaled")[
             0
         ].memory.content == (COFFEE)
-        stored = other._collection.get(include=["embeddings"])
-        assert {len(vector) for vector in stored["embeddings"]} == {96}
+        stored = other.dump(vectors=True)["memories"]
+        assert {len(record["vector"]) for record in stored} == {96}
         assert other._collection.metadata["embedding_model"] == "another-model"
 
 

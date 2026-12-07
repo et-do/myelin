@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import shutil
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -39,7 +39,6 @@ from ..recall.stages import (
 )
 from ..recall.time_cells import (
     has_relative_temporal_expression,
-    memory_day,
     naive_local,
     parse_temporal_reference,
     recency_boost,
@@ -47,9 +46,7 @@ from ..recall.time_cells import (
 from .amygdala import passes_gate
 from .chunking import chunk
 from .entorhinal import (
-    assign_region,
     extract_keywords,
-    extract_speakers,
     topic_overlap,
 )
 from .index_cache import make_room
@@ -57,6 +54,7 @@ from .migrations import migrate, stored_version
 from .neocortex import SemanticNetwork
 from .perirhinal import SummaryIndex, summarise
 from .prefrontal import classify_memory_type
+from .records import EmbeddedMemory, attach_context, chroma_metadata, records_of
 from .redaction import redact
 from .reindex import finish_interrupted, index_directories, rebuild, unreadable
 
@@ -69,6 +67,9 @@ logger = logging.getLogger(__name__)
 
 # How long an operation waits for another process to finish its turn.
 _TURN_WAIT_SECONDS = 60.0
+
+# ChromaDB limits how many records one call may add.
+_LOAD_BATCH = 5000
 
 
 @dataclass
@@ -309,6 +310,16 @@ class Hippocampus:
                     # it with fresh eyes.
                     self._index.unreadable = None
 
+    @property
+    def embedder(self) -> Any:
+        """The model that turns text into vectors."""
+        return self._embedder
+
+    @property
+    def reranker(self) -> Neocortex | None:
+        """The cross-encoder that re-ranks candidates, when there is one."""
+        return self._reranker
+
     def warm_up(self) -> None:
         """Pre-warm embedding and reranker models with dummy inference."""
         self._embedder.encode("warmup")
@@ -408,9 +419,7 @@ class Hippocampus:
         if len(segments) <= 1:
             # Short content — store as single memory (original path)
             memory = Memory(content=content, metadata=meta)
-            chroma_meta = self._build_chroma_meta(memory)
-            self._attach_ec_coords(chroma_meta, content)
-            self._attach_session_date(chroma_meta, meta.tags)
+            chroma_meta = chroma_metadata(memory, meta.tags)
             # Set parent_id = memory.id so gist-guided recall can
             # filter on parent_id uniformly (single + multi chunk).
             chroma_meta["parent_id"] = memory.id
@@ -450,9 +459,7 @@ class Hippocampus:
             ids.append(memory.id)
             documents.append(seg)
             embeddings.append(seg_emb.tolist())
-            chroma_m = self._build_chroma_meta(memory)
-            self._attach_ec_coords(chroma_m, seg)
-            self._attach_session_date(chroma_m, meta.tags)
+            chroma_m = chroma_metadata(memory, meta.tags)
             metadatas.append(chroma_m)
 
             if first_memory is None:
@@ -1036,7 +1043,7 @@ class Hippocampus:
         """Verify data consistency between memories and summaries."""
         with self._turn():
             mem_count = int(self._collection.count())
-            summary_count = int(self._summaries._collection.count())
+            summary_count = self._summaries.count()
         return {
             "memory_count": mem_count,
             "summary_count": summary_count,
@@ -1103,9 +1110,9 @@ class Hippocampus:
                 if fix:
                     new_meta: dict[str, Any] = dict(meta)
                     # Derived from the text; cleared first because
-                    # _attach_ec_coords only sets what it finds.
+                    # attach_context only sets what it finds.
                     new_meta.update(ec_topics="", ec_region="", ec_speakers="")
-                    self._attach_ec_coords(new_meta, clean)
+                    attach_context(new_meta, clean)
                     ids.append(mid)
                     documents.append(clean)
                     metadatas.append(new_meta)
@@ -1119,6 +1126,71 @@ class Hippocampus:
                 )
             findings.extend(self._summaries.scan_credentials(fix=fix))
             return findings
+
+    def load_embedded(self, memories: Iterable[EmbeddedMemory]) -> int:
+        """Store memories that come with their chunks and their vectors.
+
+        Writes the records :meth:`store` would write, without what makes
+        ``store`` slow or selective: nothing is chunked or embedded, no
+        duplicate is looked for and no credential is blanked out.  For bulk
+        loads of text that is known, such as the benchmarks' conversations.
+        Returns the number of chunks written.
+        """
+        ids: list[str] = []
+        documents: list[str] = []
+        vectors: list[list[float]] = []
+        metadatas: list[dict[str, str | int | float]] = []
+        summaries: list[tuple[str, str, Sequence[float]]] = []
+        for item in memories:
+            parent_id = uuid4().hex if len(item.segments) > 1 else None
+            for segment, vector in zip(item.segments, item.embeddings):
+                meta = item.metadata
+                if parent_id:
+                    meta = meta.model_copy(update={"parent_id": parent_id})
+                memory = Memory(content=segment, metadata=meta)
+                record = chroma_metadata(memory, item.metadata.tags)
+                # Always set, so recall can filter on it for one chunk or many.
+                record["parent_id"] = parent_id or memory.id
+                ids.append(memory.id)
+                documents.append(segment)
+                vectors.append(list(vector))
+                metadatas.append(record)
+            if item.summary and item.summary_embedding is not None:
+                summaries.append(
+                    (parent_id or ids[-1], item.summary, item.summary_embedding)
+                )
+        with self._turn(changes_vectors=True):
+            for start in range(0, len(ids), _LOAD_BATCH):
+                end = start + _LOAD_BATCH
+                self._collection.add(
+                    ids=ids[start:end],
+                    embeddings=vectors[start:end],
+                    documents=documents[start:end],
+                    metadatas=metadatas[start:end],
+                )
+            self._summaries.add_embedded(summaries)
+        return len(ids)
+
+    def update_metadata(
+        self, memory_id: str, fields: dict[str, str | int | float]
+    ) -> None:
+        """Change metadata fields of one stored chunk; its other fields stay."""
+        with self._turn():
+            self._collection.update(ids=[memory_id], metadatas=[fields])
+
+    def dump(self, *, vectors: bool = False) -> dict[str, list[dict[str, Any]]]:
+        """Everything that is stored, as it is stored.
+
+        ``memories`` (one entry per chunk) and ``summaries``, ordered by id;
+        each entry is ``id``, ``content``, ``metadata`` and, with *vectors*,
+        ``vector``.  Asking for the vectors of an index that lacks some (see
+        :meth:`unreadable_vectors`) raises ChromaDB's error.
+        """
+        with self._turn():
+            return {
+                "memories": records_of(self._collection, vectors=vectors),
+                "summaries": self._summaries.records(vectors=vectors),
+            }
 
     def unreadable_vectors(self) -> int:
         """How many memories and summaries have no vector in the index.
@@ -1139,8 +1211,8 @@ class Hippocampus:
             return 0
         index = self._index
         if index.unreadable is None:
-            index.unreadable = unreadable(self._collection) + unreadable(
-                self._summaries._collection
+            index.unreadable = (
+                unreadable(self._collection) + self._summaries.unreadable()
             )
             if index.unreadable:
                 logger.warning(
@@ -1452,42 +1524,6 @@ class Hippocampus:
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
-
-    @staticmethod
-    def _attach_ec_coords(chroma_meta: dict[str, str | int | float], text: str) -> None:
-        """Encode entorhinal context coordinates onto chroma metadata.
-
-        Coordinates: ec_topics (what), ec_region (where/domain),
-        ec_speakers (who — source monitoring).
-        """
-        ec_topics = extract_keywords(text, top_n=5)
-        if ec_topics:
-            chroma_meta["ec_topics"] = ",".join(ec_topics)
-        ec_region = assign_region(text)
-        if ec_region:
-            chroma_meta["ec_region"] = ec_region
-        speakers = extract_speakers(text)
-        if speakers:
-            chroma_meta["ec_speakers"] = ",".join(speakers)
-
-    @staticmethod
-    def _attach_session_date(
-        chroma_meta: dict[str, str | int | float],
-        tags: list[str],
-    ) -> None:
-        """Record the memory's day as an ordinal for time-cell filtering."""
-        created_at = datetime.fromisoformat(str(chroma_meta["created_at"]))
-        chroma_meta["session_date"] = memory_day(tags, created_at).toordinal()
-
-    @staticmethod
-    def _build_chroma_meta(memory: Memory) -> dict[str, str | int | float]:
-        meta: dict[str, str | int | float] = {
-            "created_at": memory.created_at.isoformat(),
-            "last_accessed": memory.last_accessed.isoformat(),
-            "access_count": memory.access_count,
-        }
-        meta.update(memory.metadata.to_chroma())
-        return meta
 
     @staticmethod
     def _merge_results(

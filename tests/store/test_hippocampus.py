@@ -127,11 +127,11 @@ class TestForget:
     def test_forget_removes_gist(self, hippocampus: Hippocampus) -> None:
         memory = hippocampus.store("The release checklist needs a full regression run.")
         assert memory is not None
-        assert hippocampus._summaries.count() == 1
+        assert hippocampus.check_integrity()["summary_count"] == 1
 
         hippocampus.forget(memory.id)
 
-        assert hippocampus._summaries.count() == 0
+        assert hippocampus.check_integrity()["summary_count"] == 0
 
     def test_forget_removes_every_chunk_of_a_long_memory(
         self, hippocampus: Hippocampus
@@ -143,7 +143,7 @@ class TestForget:
         assert hippocampus.forget(memory.id)
 
         assert hippocampus.count() == 0
-        assert hippocampus._summaries.count() == 0
+        assert hippocampus.check_integrity()["summary_count"] == 0
 
     def test_forget_batch_keeps_memory_gist_while_chunks_remain(
         self, hippocampus: Hippocampus
@@ -151,12 +151,14 @@ class TestForget:
         first = hippocampus.store(_LONG_PROSE)
         assert first is not None
         chunks = hippocampus.count()
-        gists = hippocampus._summaries.count()  # one per chunk + one for the memory
+        gists = hippocampus.check_integrity()[
+            "summary_count"
+        ]  # one per chunk + one for the memory
 
         assert hippocampus.forget_batch([first.id, "nonexistent_id"]) == 1
 
         assert hippocampus.count() == chunks - 1
-        assert hippocampus._summaries.count() == gists - 1
+        assert hippocampus.check_integrity()["summary_count"] == gists - 1
 
     def test_forget_batch(self, hippocampus: Hippocampus) -> None:
         m1 = hippocampus.store("First thing to remember for a while")

@@ -34,7 +34,11 @@ References:
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from typing import Any
+
+from .records import records_of
+from .reindex import unreadable
 
 # ---------------------------------------------------------------------------
 # Extractive summarisation — no LLM, pure heuristic
@@ -289,3 +293,21 @@ class SummaryIndex:
 
     def count(self) -> int:
         return int(self._collection.count())
+
+    def add_embedded(self, entries: Sequence[tuple[str, str, Sequence[float]]]) -> None:
+        """Store summaries whose vectors are known: (parent id, text, vector)."""
+        if entries:
+            self._collection.upsert(
+                ids=[f"summary_{parent_id}" for parent_id, _, _ in entries],
+                embeddings=[list(vector) for _, _, vector in entries],
+                documents=[text for _, text, _ in entries],
+                metadatas=[{"parent_id": parent_id} for parent_id, _, _ in entries],
+            )
+
+    def records(self, *, vectors: bool = False) -> list[dict[str, Any]]:
+        """Every summary as it is stored (see :func:`records.records_of`)."""
+        return records_of(self._collection, vectors=vectors)
+
+    def unreadable(self) -> int:
+        """How many summaries have no vector that can be read back."""
+        return unreadable(self._collection)
