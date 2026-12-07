@@ -51,6 +51,7 @@ from .entorhinal import (
     extract_speakers,
     topic_overlap,
 )
+from .index_cache import make_room
 from .migrations import migrate, stored_version
 from .neocortex import SemanticNetwork
 from .perirhinal import SummaryIndex, summarise
@@ -139,6 +140,7 @@ class Hippocampus:
         reranker: Neocortex | None = None,
         semantic_network: SemanticNetwork | None = None,
     ) -> None:
+        make_room()  # before ChromaDB opens anything: see index_cache.py
         self._settings = cfg or settings
         self._embedder: Any = embedder or _LazyEmbedder(self._settings.embedding_model)
         # Neocortex — optional cross-encoder for deliberative re-ranking
