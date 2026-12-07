@@ -14,6 +14,7 @@ import pytest
 
 from myelin.errors import DamagedIndexError
 from myelin.store import hippocampus as hippocampus_module
+from myelin.store import perirhinal as perirhinal_module
 from myelin.store.hippocampus import Hippocampus
 from tests.store.damaged_directory import damage
 from tests.store.peer_process import WordHashEmbedder, open_store
@@ -109,6 +110,7 @@ class TestAHealthyDirectory:
             return count(collection)
 
         monkeypatch.setattr(hippocampus_module, "unreadable", count_and_note)
+        monkeypatch.setattr(perirhinal_module, "unreadable", count_and_note)
         store = open_store(data_dir)
 
         memory = store.store(COFFEE)

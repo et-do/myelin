@@ -20,7 +20,7 @@ import pytest
 from myelin.lock import DataDirLock, DataDirLockedError
 from myelin.store import hippocampus as hippocampus_module
 from myelin.store.hippocampus import Hippocampus
-from tests.store.peer_process import open_store, save_index_every, unreadable_vectors
+from tests.store.peer_process import open_store, save_index_every
 
 _REPO = Path(__file__).parents[2]
 
@@ -140,7 +140,7 @@ class TestNoVectorIsLost:
         fresh = open_store(data_dir)
 
         assert fresh.count() == 60
-        assert unreadable_vectors(fresh) == 0
+        assert fresh.unreadable_vectors() == 0
         for who in ("mine", "peer"):
             for n in (0, 12, 29):
                 assert fresh.recall(_memory(n, who))[0].memory.content == _memory(

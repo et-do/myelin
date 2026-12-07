@@ -4,14 +4,9 @@ What is in progress, what comes next, and the backlog. Finished work is not list
 
 ## Where things stand (7 Dec 2026)
 
-- **Released:** 0.7.0 (6 Dec 2026): credentials are blanked out on store, on recall and on disk; `myelin backup`; processes that share a data directory take turns. `CHANGELOG.md` has the list.
-- **On `main`, not yet released (the release PR reads 0.8.0):**
-  - `myelin reindex` rebuilds the vector index from the stored text (#130).
-  - Recall and store no longer fail with "Nothing found on disk" on Windows and macOS, where ChromaDB's index cache was too small for a store's two collections (#134).
-  - A data directory that 0.6.0 or older damaged is reported and not searched, instead of failing or crashing on recall (#132).
-  - A recall result is one line that starts with the memory text (#133).
-- **Open branch:** `chore/restore-reindex-verdict`. `main` fails two tests, on Linux and on Windows: a line that tells a process its index is whole after a reindex was dropped when #132 was updated with `main`. The branch puts it back (and carries this plan update).
-- **Worth releasing as soon as that is merged and `main` is green.** On Windows and macOS about one data directory in forty fails on every other call in every release so far, and on a directory that an older release damaged, 0.7.0's recall can fail or end the server process (both under "Things to keep an eye on").
+- **Released:** 0.8.0 (7 Dec 2026): `myelin reindex`; recall and store no longer fail with "Nothing found on disk" on Windows and macOS; a directory that 0.6.0 or older damaged is reported and not searched. `CHANGELOG.md` has the list.
+- **On `main`, not yet released:** nothing.
+- **Open branches, bottom first:** `chore/structure-findings` (the structure review under item 3; pushed, no pull request yet), then `refactor/public-record-access` on top of it (step 1 of that review; this plan update).
 
 ## Next up, in order
 
@@ -35,10 +30,22 @@ One branch and one PR into `main` per item.
    - Layout and naming. Known so far:
      - `Neocortex` is the cross-encoder (`recall/reranker.py`, settings `neocortex_*`), while `store/neocortex.py` is the entity graph (`SemanticNetwork`): one name, two things.
      - `HebbianTracker` owns a database file but lives in `recall/activation.py`; `store/` also holds text processing that stores nothing (`amygdala`, `chunking`, `entorhinal`, `prefrontal`, `redaction`, `consolidation`).
-     - `store/hippocampus.py` has 1,440 lines and `cli.py` 994.
      - `background.py` holds one class; `scripts/` holds one file.
      - The package sits at the repository root. Decide between that and a `src/` layout once, and write down why.
      - The brain-region names are the product's vocabulary. Decide whether every module keeps one or whether helpers get plain names; `docs/architecture.md` should carry the mapping either way.
+   - Structure, measured on 7 Dec 2026:
+     - `Hippocampus` is one class of 1,441 lines and 39 methods that does five jobs: the recall pipeline (730 lines), storing (201), the ChromaDB connection and the turns between processes (174), maintenance such as reindex and the damage check (159), forgetting and plain reads (104). Its file went from 1,246 lines at 0.6.0 to 1,572 in four days: every fix went into the same class.
+     - `store` and `recall` import each other (five import lines one way, one the other).
+     - 22 of 305 functions are longer than 60 lines: `obsidian.export` 304, `cli.main` 252 (every command's arguments), `_inject_gist_results` 167, `_store_impl` 134, `MemoryEngine.store` 130.
+     - Tests and benchmarks reached the store's private attributes (`_collection`, `_client`, `_summaries`) in 42 places. Since `refactor/public-record-access` they use `load_embedded`, `update_metadata` and `dump`; what is left is in the store's own tests (11 places) and in `benchmarks/profile_recall.py`, which times the steps of a recall one by one and has to be rewritten or deleted when the pipeline moves.
+     - ChromaDB's objects are typed `Any` (33 uses in `hippocampus.py`), so mypy checks nothing in the code that broke most often.
+     - Nothing stops growth: ruff has no size or complexity rule. (`SLF001`, private member access, is on for the package and the benchmarks since `refactor/public-record-access`.)
+   - Proposed order for the structure, each its own `refactor:` PR with identical recall results:
+     1. The ChromaDB directory as a class of its own in `store/`: client, collections, `_turn`, reloading, the damage check, reindex. Those 330 lines are where the bugs of 5 to 7 Dec were. `Hippocampus` then holds no client.
+     2. The recall pipeline to `recall/`, as a class that is given that directory, the embedder and the reranker. `store` then no longer imports `recall`, and `Hippocampus` is about 450 lines of storing, forgetting and reading.
+     3. `cli.py` as a package, each command's arguments beside its function.
+     4. A ratchet: ruff's `PLR0915` and `C901` set at today's worst values and lowered as functions are split.
+     5. The names (above) last, because they touch every file.
    - The MCP surface: tool annotations (`readOnlyHint`, `destructiveHint`) and `isError` on rejections, both in the backlog below; `"reason": null` in every store result.
    - The README has about 800 lines. Decide what moves to `docs/`.
    - The backlog below has 43 unscheduled entries. Delete the ones nobody will build.
@@ -114,7 +121,6 @@ One branch and one PR into `main` per item.
 
 - [ ] Larger smoke sample: 2 LongMemEval questions per category means one flip moves a category 50 points.
 - [ ] A single conversation turn longer than `chunk_max_chars` is stored as one chunk (tail not embedded). Splitting it changes benchmark inputs, so measure before and after.
-- [ ] Benchmarks write with `hc._collection.add()`; give them a public store path (see "Benchmark parity").
 - [ ] The production scenario was never run against pre-0.4 code to confirm it fails there (old code no longer installs with current dependencies).
 
 ## Housekeeping on the maintainer's machine
@@ -183,8 +189,7 @@ There is no worker today: an unused `BackgroundWorker` class was removed in Dece
 - [ ] Memory versioning — keep history when a preference is overwritten
 
 ### Benchmark parity (benchmark ↔ production code paths)
-- [ ] `store_precomputed()` public API on Hippocampus — benchmark currently bypasses `passes_gate()` and uses private `_collection.add()` directly
-- [ ] Once `store_precomputed()` exists: gate check and classification granularity gaps close automatically
+- [ ] `Hippocampus.load_embedded()` is the benchmarks' bulk path and writes the chunk records `store` writes. It still differs from `store` in two ways: no duplicate check, and one summary per memory where `store` also writes one per chunk. Closing either changes benchmark inputs, so measure before and after.
 - [ ] p50/p95/p99 latency under concurrent load (simultaneous store + recall)
 - [ ] LoCoMo temporal score wired into regression baseline
 

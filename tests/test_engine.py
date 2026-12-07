@@ -566,10 +566,7 @@ class TestScanStoredCredentials:
         return {"clean": clean["id"], "leaky": leaky["id"]}
 
     def _everything_on_disk(self, engine: MemoryEngine) -> str:
-        hc = engine.hippocampus
-        memories = hc._collection.get(include=["documents", "metadatas"])
-        summaries = hc._summaries._collection.get(include=["documents"])
-        return json.dumps([memories["documents"], memories["metadatas"], summaries])
+        return json.dumps(engine.hippocampus.dump())
 
     def test_scan_lists_what_is_affected_without_the_credential(
         self, engine: MemoryEngine, old_data: dict[str, str]
@@ -689,6 +686,20 @@ class TestLifecycle:
         assert engine._hebbian is None
         assert engine._neocortex is None
         assert engine._thalamus is None
+
+    def test_close_releases_the_reranker_the_engine_made(
+        self, engine: MemoryEngine
+    ) -> None:
+        from unittest.mock import patch
+
+        engine.store("Open the vector store by storing something here")
+        reranker = engine.hippocampus.reranker
+        assert reranker is not None
+
+        with patch.object(reranker, "close", wraps=reranker.close) as closed:
+            engine.close()
+
+        closed.assert_called_once()
 
     def test_close_stops_a_running_decay_timer(
         self, tmp_settings: MyelinSettings
@@ -847,10 +858,8 @@ def _backdate(engine: MemoryEngine, memory_id: str, days: int) -> None:
     """Rewrite a memory's last_accessed so it looks idle for *days*."""
     from datetime import UTC, datetime, timedelta
 
-    coll = engine.hippocampus._collection
-    meta = dict(coll.get(ids=[memory_id], include=["metadatas"])["metadatas"][0])
-    meta["last_accessed"] = (datetime.now(UTC) - timedelta(days=days)).isoformat()
-    coll.update(ids=[memory_id], metadatas=[meta])
+    then = datetime.now(UTC) - timedelta(days=days)
+    engine.hippocampus.update_metadata(memory_id, {"last_accessed": then.isoformat()})
 
 
 class TestRecallCorrectnessRegressions:
@@ -913,13 +922,10 @@ class TestTemporalRecallForOrdinaryMemories:
         engine.store("We decided the billing service keeps its nightly export job")
         engine.store("We decided the billing service gets a second on-call rotation")
         # Rewrite `old` as if it had been stored three days ago.
-        hc = engine.hippocampus
         then = datetime.now().astimezone() - timedelta(days=3)
-        hc._collection.update(
-            ids=[old["id"]],
-            metadatas=[
-                {"created_at": then.isoformat(), "session_date": then.toordinal()}
-            ],
+        engine.hippocampus.update_metadata(
+            old["id"],
+            {"created_at": then.isoformat(), "session_date": then.toordinal()},
         )
 
         results = engine.recall("what did we decide about billing 3 days ago")
@@ -938,11 +944,9 @@ class TestTemporalRecallForOrdinaryMemories:
             "We decided search queries are logged without user identifiers"
         )
         then = datetime.now().astimezone() - timedelta(days=1)
-        engine.hippocampus._collection.update(
-            ids=[old["id"]],
-            metadatas=[
-                {"created_at": then.isoformat(), "session_date": then.toordinal()}
-            ],
+        engine.hippocampus.update_metadata(
+            old["id"],
+            {"created_at": then.isoformat(), "session_date": then.toordinal()},
         )
 
         results = engine.recall("what did we decide about search yesterday")
@@ -1022,8 +1026,8 @@ class TestReindex:
             engine.store(note)
 
         def vectors() -> dict[str, Any]:
-            stored = engine.hippocampus._collection.get(include=["embeddings"])
-            return dict(zip(stored["ids"], stored["embeddings"]))
+            stored = engine.hippocampus.dump(vectors=True)["memories"]
+            return {record["id"]: record["vector"] for record in stored}
 
         before = vectors()
 

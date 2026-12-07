@@ -206,9 +206,9 @@ class TestDebugRecallSteps:
         """It used to embed the query and run the cross-encoder a second time."""
         self._seed(engine)
         hc = engine.hippocampus
-        assert hc._reranker is not None
+        assert hc.reranker is not None
         calls = {"rerank": 0, "encode": 0}
-        rerank, encode = hc._reranker.rerank, hc._embedder.encode
+        rerank, encode = hc.reranker.rerank, hc.embedder.encode
 
         def counting_rerank(query: str, passages: list[str]) -> list[float]:
             calls["rerank"] += 1
@@ -219,8 +219,8 @@ class TestDebugRecallSteps:
             return encode(*args, **kwargs)
 
         with (
-            patch.object(hc._reranker, "rerank", counting_rerank),
-            patch.object(hc._embedder, "encode", counting_encode),
+            patch.object(hc.reranker, "rerank", counting_rerank),
+            patch.object(hc.embedder, "encode", counting_encode),
         ):
             hc.recall("JWT authentication decision", agent_id="")
             plain = dict(calls)

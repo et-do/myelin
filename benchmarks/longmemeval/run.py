@@ -27,7 +27,6 @@ from datetime import UTC, datetime
 from itertools import combinations
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 # Load .env before any HF/torch imports
 _env_path = Path(__file__).resolve().parents[2] / ".env"
@@ -43,7 +42,7 @@ import numpy as np  # noqa: E402
 from sentence_transformers import SentenceTransformer  # noqa: E402
 
 from myelin.config import MyelinSettings  # noqa: E402
-from myelin.models import Memory, MemoryMetadata  # noqa: E402
+from myelin.models import MemoryMetadata  # noqa: E402
 from myelin.recall.reranker import Neocortex  # noqa: E402
 from myelin.store.chunking import chunk  # noqa: E402
 from myelin.store.consolidation import extract_entities  # noqa: E402
@@ -51,6 +50,7 @@ from myelin.store.hippocampus import Hippocampus  # noqa: E402
 from myelin.store.neocortex import SemanticNetwork  # noqa: E402
 from myelin.store.perirhinal import summarise  # noqa: E402
 from myelin.store.prefrontal import classify_memory_type  # noqa: E402
+from myelin.store.records import EmbeddedMemory  # noqa: E402
 
 
 class _ThreadSafeEmbedder:
@@ -270,12 +270,8 @@ def run_instance_cached(
         semantic_network=neo,
     )
 
-    # Collect all chunks + embeddings for a single bulk insert
-    all_ids: list[str] = []
-    all_docs: list[str] = []
-    all_embeddings: list[list[float]] = []
-    all_metadatas: list[dict[str, Any]] = []
-    gist_entries: list[tuple[str, str, list[float]]] = []
+    # Collect every session with its cached vectors for one bulk load
+    prepared: list[EmbeddedMemory] = []
 
     for i, session in enumerate(sessions):
         sid = str(session_ids[i])
@@ -308,66 +304,32 @@ def run_instance_cached(
             hc.store(text, metadata)
             continue
 
-        # Classify (fast regex, no model)
-        mt = classify_memory_type(text)
-        base_meta = MemoryMetadata(
-            scope=f"session_{sid}",
-            tags=[dates[i]] if i < len(dates) else [],
-            memory_type=mt,
-        )
-
-        parent_id = uuid4().hex if len(segments) > 1 else None
-
-        for j, seg in enumerate(segments):
-            seg_meta = base_meta
-            if parent_id:
-                seg_meta = base_meta.model_copy(update={"parent_id": parent_id})
-            memory = Memory(content=seg, metadata=seg_meta)
-            emb = cache_embeddings[chunk_start + j].tolist()
-
-            chroma_meta = Hippocampus._build_chroma_meta(memory)
-            Hippocampus._attach_ec_coords(chroma_meta, seg)
-            Hippocampus._attach_session_date(chroma_meta, base_meta.tags)
-            # Ensure parent_id is always set for gist-guided filtering
-            if parent_id:
-                chroma_meta["parent_id"] = parent_id
-            else:
-                chroma_meta["parent_id"] = memory.id
-
-            all_ids.append(memory.id)
-            all_docs.append(seg)
-            all_embeddings.append(emb)
-            all_metadatas.append(chroma_meta)
-
-        # Perirhinal gist — same heuristic as store(), cached embedding
+        # The summary uses the same heuristic as store(); its vector and the
+        # chunks' come from the cache.
         gist = summarise(text)
-        gist_key = parent_id if parent_id else all_ids[-1]
-        if gist:
-            gist_idx = session_cache["gist_idx"]
-            gist_emb = cache_gist_embeddings[gist_idx].tolist()
-            gist_entries.append((gist_key, gist, gist_emb))
-
-    # Bulk insert chunks into ChromaDB (bypasses store() for speed)
-    if all_ids:
-        # ChromaDB limits batch size; split into groups of 5000
-        batch = 5000
-        for start in range(0, len(all_ids), batch):
-            end = start + batch
-            hc._collection.add(
-                ids=all_ids[start:end],
-                embeddings=all_embeddings[start:end],
-                documents=all_docs[start:end],
-                metadatas=all_metadatas[start:end],
+        prepared.append(
+            EmbeddedMemory(
+                segments=segments,
+                embeddings=[
+                    cache_embeddings[chunk_start + j].tolist()
+                    for j in range(len(segments))
+                ],
+                metadata=MemoryMetadata(
+                    scope=f"session_{sid}",
+                    tags=[dates[i]] if i < len(dates) else [],
+                    memory_type=classify_memory_type(text),
+                ),
+                summary=gist or "",
+                summary_embedding=(
+                    cache_gist_embeddings[session_cache["gist_idx"]].tolist()
+                    if gist
+                    else None
+                ),
             )
-
-    # Bulk insert gists with pre-computed embeddings
-    if gist_entries:
-        hc._summaries._collection.upsert(
-            ids=[f"summary_{e[0]}" for e in gist_entries],
-            embeddings=[e[2] for e in gist_entries],
-            documents=[e[1] for e in gist_entries],
-            metadatas=[{"parent_id": e[0]} for e in gist_entries],
         )
+
+    # One bulk load, which skips store()'s embedding and duplicate check.
+    hc.load_embedded(prepared)
 
     # Parse question_date for time-cell temporal boosting
     ref_date = _parse_question_date(instance.get("question_date", ""))

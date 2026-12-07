@@ -53,9 +53,9 @@ def _backdate(engine: MemoryEngine, memory_id: str, then: datetime) -> None:
     The one step that cannot go through the public path: the store always
     stamps "now".
     """
-    engine.hippocampus._collection.update(
-        ids=[memory_id],
-        metadatas=[{"created_at": then.isoformat(), "session_date": then.toordinal()}],
+    engine.hippocampus.update_metadata(
+        memory_id,
+        {"created_at": then.isoformat(), "session_date": then.toordinal()},
     )
 
 

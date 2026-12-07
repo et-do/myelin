@@ -29,6 +29,7 @@ from .recall import HebbianTracker, find_lru, find_stale
 # server has to answer its handshake before any of that loads.
 if TYPE_CHECKING:
     from .integrations.ingest import IngestResult
+    from .recall.reranker import Neocortex
     from .store import Hippocampus, SemanticNetwork, ThalamicBuffer
 
 logger = logging.getLogger(__name__)
@@ -58,6 +59,7 @@ class MemoryEngine:
         self._store_lock = threading.Lock()
         self._store_count = 0
         self._hippocampus: Hippocampus | None = None
+        self._reranker: Neocortex | None = None
         self._hebbian: HebbianTracker | None = None
         self._neocortex: SemanticNetwork | None = None
         self._thalamus: ThalamicBuffer | None = None
@@ -75,11 +77,13 @@ class MemoryEngine:
                 from .recall.reranker import Neocortex
                 from .store import Hippocampus
 
+                reranker = Neocortex(model_name=self.cfg.cross_encoder_model)
                 self._hippocampus = Hippocampus(
                     cfg=self.cfg,
-                    reranker=Neocortex(model_name=self.cfg.cross_encoder_model),
+                    reranker=reranker,
                     semantic_network=self.neocortex,
                 )
+                self._reranker = reranker
             return self._hippocampus
 
     @property
@@ -138,14 +142,15 @@ class MemoryEngine:
         with self._init_lock:
             timer, self._decay_timer = self._decay_timer, None
             hippocampus, self._hippocampus = self._hippocampus, None
+            reranker, self._reranker = self._reranker, None
             stores = (self._hebbian, self._neocortex, self._thalamus)
             self._hebbian = self._neocortex = self._thalamus = None
         if timer is not None:
             timer.stop()
         if hippocampus is not None:
             hippocampus.close()
-            if hippocampus._reranker is not None:
-                hippocampus._reranker.close()
+        if reranker is not None:
+            reranker.close()
         for store in stores:
             if store is not None:
                 store.close()

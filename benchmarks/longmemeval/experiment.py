@@ -20,13 +20,12 @@ from datetime import datetime
 from itertools import combinations
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 import chromadb
 from sentence_transformers import SentenceTransformer
 
 from myelin.config import MyelinSettings
-from myelin.models import Memory, MemoryMetadata, RecallResult
+from myelin.models import MemoryMetadata, RecallResult
 from myelin.recall.reranker import Neocortex
 from myelin.store.chunking import chunk
 from myelin.store.consolidation import extract_entities
@@ -35,6 +34,7 @@ from myelin.store.hippocampus import Hippocampus
 from myelin.store.neocortex import SemanticNetwork
 from myelin.store.perirhinal import summarise
 from myelin.store.prefrontal import classify_memory_type
+from myelin.store.records import EmbeddedMemory
 
 from .run import (
     _parse_question_date,
@@ -153,12 +153,8 @@ def _store_instance(
 
     if cache_data:
         cache_emb, cache_gist, cache_idx = cache_data
-        # Bulk-insert from cache (same as run_instance_cached)
-        all_ids: list[str] = []
-        all_docs: list[str] = []
-        all_embeddings: list[list[float]] = []
-        all_metadatas: list[dict[str, Any]] = []
-        gist_entries: list[tuple[str, str, list[float]]] = []
+        # Bulk load from cache (same as run_instance_cached)
+        prepared: list[EmbeddedMemory] = []
 
         for i, session in enumerate(sessions):
             sid = str(session_ids[i])
@@ -188,57 +184,27 @@ def _store_instance(
                 hc.store(text, metadata)
                 continue
 
-            mt = classify_memory_type(text)
-            base_meta = MemoryMetadata(
-                scope=f"session_{sid}",
-                tags=[dates[i]] if i < len(dates) else [],
-                memory_type=mt,
-            )
-            parent_id = uuid4().hex if len(segments) > 1 else None
-
-            for j, seg in enumerate(segments):
-                seg_meta = base_meta
-                if parent_id:
-                    seg_meta = base_meta.model_copy(update={"parent_id": parent_id})
-                memory = Memory(content=seg, metadata=seg_meta)
-                emb = cache_emb[chunk_start + j].tolist()
-                chroma_meta = Hippocampus._build_chroma_meta(memory)
-                Hippocampus._attach_ec_coords(chroma_meta, seg)
-                Hippocampus._attach_session_date(chroma_meta, base_meta.tags)
-                if parent_id:
-                    chroma_meta["parent_id"] = parent_id
-                else:
-                    chroma_meta["parent_id"] = memory.id
-
-                all_ids.append(memory.id)
-                all_docs.append(seg)
-                all_embeddings.append(emb)
-                all_metadatas.append(chroma_meta)
-
             gist = summarise(text)
-            gist_key = parent_id if parent_id else all_ids[-1]
-            if gist:
-                gist_idx = session_cache["gist_idx"]
-                gist_emb = cache_gist[gist_idx].tolist()
-                gist_entries.append((gist_key, gist, gist_emb))
-
-        if all_ids:
-            batch = 5000
-            for start in range(0, len(all_ids), batch):
-                end = start + batch
-                hc._collection.add(
-                    ids=all_ids[start:end],
-                    embeddings=all_embeddings[start:end],
-                    documents=all_docs[start:end],
-                    metadatas=all_metadatas[start:end],
+            prepared.append(
+                EmbeddedMemory(
+                    segments=segments,
+                    embeddings=[
+                        cache_emb[chunk_start + j].tolist()
+                        for j in range(len(segments))
+                    ],
+                    metadata=MemoryMetadata(
+                        scope=f"session_{sid}",
+                        tags=[dates[i]] if i < len(dates) else [],
+                        memory_type=classify_memory_type(text),
+                    ),
+                    summary=gist or "",
+                    summary_embedding=(
+                        cache_gist[session_cache["gist_idx"]].tolist() if gist else None
+                    ),
                 )
-        if gist_entries:
-            hc._summaries._collection.upsert(
-                ids=[f"summary_{e[0]}" for e in gist_entries],
-                embeddings=[e[2] for e in gist_entries],
-                documents=[e[1] for e in gist_entries],
-                metadatas=[{"parent_id": e[0]} for e in gist_entries],
             )
+
+        hc.load_embedded(prepared)
     else:
         for i, session in enumerate(sessions):
             text = flatten_session(session)
