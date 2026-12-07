@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +11,7 @@ import pytest
 from chromadb.api.models.Collection import Collection
 
 from myelin.config import MyelinSettings
+from myelin.store import hippocampus as hippocampus_module
 from myelin.store.hippocampus import Hippocampus
 from tests.store.damaged_directory import damage
 from tests.store.peer_process import (
@@ -104,15 +106,35 @@ class TestADamagedDirectory:
 
     def test_the_old_index_files_are_removed(self, data_dir: Path) -> None:
         """ChromaDB leaves them behind when a collection is deleted."""
-        damage(data_dir)
+        texts = damage(data_dir)
         old = _index_directories(data_dir)
         assert len(old) == 2
         store = open_store(data_dir)
 
         store.reindex()
-        store.close()
 
         assert not old & _index_directories(data_dir)
+        assert store.recall(texts[20])[0].memory.content == texts[20]
+
+    def test_they_are_removed_after_chromadb_has_let_go_of_them(
+        self, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """ChromaDB keeps the old index files open until its client is closed,
+        and Windows does not delete a file that is open."""
+        damage(data_dir)
+        store = open_store(data_dir)
+        client_was_open: list[bool] = []
+        remove = shutil.rmtree
+
+        def note_and_remove(path: Any, **kwargs: Any) -> None:
+            client_was_open.append(store._client is not None)
+            remove(path, **kwargs)
+
+        monkeypatch.setattr(hippocampus_module.shutil, "rmtree", note_and_remove)
+
+        store.reindex()
+
+        assert client_was_open == [False, False]
 
     def test_progress_counts_memories_and_summaries(self, data_dir: Path) -> None:
         damage(data_dir)
