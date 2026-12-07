@@ -5,9 +5,9 @@ What is in progress, what comes next, and the backlog. Finished work is not list
 ## Where things stand (6 Dec 2026)
 
 - **Released:** 0.7.0 (6 Dec 2026): credentials are blanked out on store, on recall and on disk; `myelin backup`; processes that share a data directory take turns. `CHANGELOG.md` has the list.
-- **On `main`, not yet released:** nothing.
-- **Open branches, bottom first:** `feat/reindex` (`myelin reindex` rebuilds the vector index from the stored text), then `fix/damaged-index-report` on top of it (a directory damaged by 0.6.0 or older is reported and not searched; this plan update).
-- **Worth releasing as soon as both are merged.** 0.7.0 loses no more vectors, but on a directory that an older release damaged, its recall can fail or end the server process, and nothing in 0.7.0 says why (see "A vector index damaged by 0.6.0 or older" below).
+- **On `main`, not yet released:** `myelin reindex` rebuilds the vector index from the stored text (#130).
+- **Open branches:** `fix/damaged-index-report` (a directory damaged by 0.6.0 or older is reported and not searched; this plan update) and `fix/recall-compact-results` (a recall result is one line that starts with the memory text). They do not depend on each other.
+- **Worth releasing as soon as `fix/damaged-index-report` is merged.** 0.7.0 loses no more vectors, but on a directory that an older release damaged, its recall can fail or end the server process, and nothing in 0.7.0 says why (see "A vector index damaged by 0.6.0 or older" below).
 
 ## Next up, in order
 
