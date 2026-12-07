@@ -258,12 +258,16 @@ class Hippocampus:
             logger.info("another process changed the memories; reloading the index")
             self._release_client()
         if self._client is None:
-            self._client = chromadb.PersistentClient(path=self._chroma_path)
-            with _index_copies_lock:
-                if index.clients == 0:  # no copy yet: ChromaDB loads one from now on
-                    index.generation = shared.generation()
-                index.clients += 1
-            self._open_collections()
+            self._open_client(shared)
+
+    def _open_client(self, shared: DataDirLock) -> None:
+        index = self._index
+        self._client = chromadb.PersistentClient(path=self._chroma_path)
+        with _index_copies_lock:
+            if index.clients == 0:  # no copy yet: ChromaDB loads one from now on
+                index.generation = shared.generation()
+            index.clients += 1
+        self._open_collections()
 
     def _release_client(self) -> None:
         client, self._client = self._client, None
@@ -1136,9 +1140,15 @@ class Hippocampus:
             summaries = rebuild(
                 self._client, self._summaries_name, self._embedder, on_batch=on_batch
             )
-            self._open_collections()
-            for directory in replaced:
-                shutil.rmtree(directory, ignore_errors=True)
+            if self._shared is None:
+                self._open_collections()
+            else:
+                # ChromaDB keeps the files of the old index open until its
+                # client is closed, and Windows does not delete open files.
+                self._release_client()
+                for directory in replaced:
+                    shutil.rmtree(directory, ignore_errors=True)
+                self._open_client(self._shared)
         return {"memories": memories, "summaries": summaries}
 
     def get_by_ids(self, ids: list[str]) -> list[Memory]:
