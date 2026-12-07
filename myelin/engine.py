@@ -384,9 +384,10 @@ class MemoryEngine:
 
         return [
             {
-                "id": r.memory.id,
+                # The text first: it is what a reader of the result is after.
                 "content": self._scrub(r.memory.content),
                 "score": round(r.score, 4),
+                "id": r.memory.id,
                 "project": r.memory.metadata.project,
                 "scope": r.memory.metadata.scope,
                 "memory_type": r.memory.metadata.memory_type,
