@@ -1204,6 +1204,7 @@ class Hippocampus:
             summaries = rebuild(
                 self._client, self._summaries_name, self._embedder, on_batch=on_batch
             )
+            self._index.unreadable = 0
             if self._shared is None:
                 self._open_collections()
             else:
