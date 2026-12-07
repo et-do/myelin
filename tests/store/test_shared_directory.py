@@ -43,11 +43,20 @@ class Peer:
         assert self._process.stdout.readline().strip() == "ready"
 
     def ask(self, do: str, **arguments: Any) -> dict[str, Any]:
+        answer = self._answer(do, arguments)
+        assert "error" not in answer, answer["error"]
+        return answer
+
+    def refusal(self, do: str, **arguments: Any) -> str:
+        """The error the other process answers with."""
+        error: str = self._answer(do, arguments)["error"]
+        return error
+
+    def _answer(self, do: str, arguments: dict[str, Any]) -> dict[str, Any]:
         assert self._process.stdin is not None and self._process.stdout is not None
         self._process.stdin.write(json.dumps({"do": do, **arguments}) + "\n")
         self._process.stdin.flush()
         answer: dict[str, Any] = json.loads(self._process.stdout.readline())
-        assert "error" not in answer, answer["error"]
         return answer
 
     def close(self) -> None:

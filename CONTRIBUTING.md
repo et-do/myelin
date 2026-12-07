@@ -193,7 +193,7 @@ For GitHub Copilot in VS Code, create `.vscode/mcp.json` with the same command a
 | **Lint & format** | PR + push to main | yes | `ruff` lint + format, lockfile freshness. All other jobs wait for this. |
 | **Type check** | PR + push to main | yes | `mypy --strict` across the full package. |
 | **Unit & integration tests** | PR + push to main | yes | `pytest` with coverage report. |
-| **Data directory on Windows** | PR + push to main | no | The lock, backup, shared-directory and reindex tests on Windows, where taking turns on a data directory uses a different system call. The rest of the suite runs on Linux only. |
+| **Data directory on Windows** | PR + push to main | no | The lock, backup, shared-directory, reindex and damaged-index tests on Windows, where taking turns on a data directory uses a different system call. The rest of the suite runs on Linux only. |
 | **Build distribution** | PR + push to main | yes | Builds wheel + sdist; uploads as artifact. |
 | **Dependency vulnerability audit** | PR only | no | OSV database scan of new dependencies. |
 | **PR title** | PR, and again when its title is edited | yes | The title must be a conventional commit with a type from `release-please-config.json`; it becomes the squash commit that release-please reads. The check's message says whether that type is listed in the release notes. |

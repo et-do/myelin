@@ -12,6 +12,7 @@ from . import __version__
 from .backup import BackupError
 from .config import settings
 from .engine import MemoryEngine
+from .errors import DamagedIndexError
 from .log import setup_logging, suppress_noisy_loggers
 
 suppress_noisy_loggers()
@@ -922,6 +923,9 @@ def main() -> None:
     engine = MemoryEngine(settings)
     try:
         commands[args.command](args, engine)
+    except DamagedIndexError as exc:
+        print(exc, file=sys.stderr)
+        sys.exit(1)
     finally:
         engine.close()
 
