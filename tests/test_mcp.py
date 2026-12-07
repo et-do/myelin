@@ -33,6 +33,19 @@ class TestTools:
         recalled = json.loads(server.recall("linter config"))
         assert [r["id"] for r in recalled] == [stored["id"]]
 
+    def test_a_recall_result_is_one_line_that_starts_with_the_best_memory(
+        self,
+    ) -> None:
+        """Clients show the start of a result as its preview.  Indented JSON
+        made that a lone "[", and an id tells the reader nothing."""
+        server.store("The linter config lives in pyproject")
+        server.store("Releases are cut on the first Monday of the month")
+
+        result = server.recall("where is the linter config")
+
+        assert result.startswith('[{"content": "The linter config lives in pyproject"')
+        assert "\n" not in result
+
     def test_tools_default_to_configured_agent_id(
         self, tmp_settings: MyelinSettings, engine: MemoryEngine
     ) -> None:

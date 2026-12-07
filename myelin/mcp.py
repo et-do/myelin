@@ -217,6 +217,9 @@ def recall(
                 ref = datetime.fromisoformat(reference_date)
             except ValueError:
                 pass
+        # On one line and without indentation: a client's one-line preview of
+        # the result then shows the best memory's text, and the agent reads a
+        # tenth fewer characters.
         return json.dumps(
             _engine.recall(
                 query,
@@ -227,8 +230,7 @@ def recall(
                 memory_type,
                 ref,
                 agent_id or _engine.cfg.agent_id,
-            ),
-            indent=2,
+            )
         )
 
 
