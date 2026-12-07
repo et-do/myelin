@@ -45,6 +45,13 @@ uv run python -m benchmarks.regression.run            # full recall gate, ~45 mi
 - Conventional commits. PRs are squash-merged and the PR title becomes the
   commit message.
 - A commit message is one sentence, two at most: the subject line, no body.
+- A check that is red on `main` is fixed first, in a PR that does nothing
+  else. Do not hand over other work while it is red, and do not merge a test
+  that is known to fail on a platform CI runs.
+- Two open PRs that edit the same lines: after the first is squash-merged,
+  rebase the second onto `main` locally and have the maintainer force-push
+  it. GitHub's "Update branch" brings the conflict back even when one branch
+  was merged into the other beforehand, because a squash is a new commit.
 
 ## Changelog — one PR into main per changelog entry
 

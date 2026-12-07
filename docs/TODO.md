@@ -2,12 +2,16 @@
 
 What is in progress, what comes next, and the backlog. Finished work is not listed here: see `CHANGELOG.md` for what shipped and `git log` for the rest. Working rules live in `.claude/CLAUDE.md` and `CONTRIBUTING.md`.
 
-## Where things stand (6 Dec 2026)
+## Where things stand (7 Dec 2026)
 
 - **Released:** 0.7.0 (6 Dec 2026): credentials are blanked out on store, on recall and on disk; `myelin backup`; processes that share a data directory take turns. `CHANGELOG.md` has the list.
-- **On `main`, not yet released:** `myelin reindex` rebuilds the vector index from the stored text (#130).
-- **Open branches, none depends on another:** `fix/index-cache-room` (recall and store fail with "Nothing found on disk" on Windows and macOS; merge it first, the Windows job fails at random without it), `fix/damaged-index-report` (a directory damaged by 0.6.0 or older is reported and not searched; this plan update) and `fix/recall-compact-results` (a recall result is one line that starts with the memory text).
-- **Worth releasing as soon as the first two are merged.** On Windows and macOS about one data directory in forty fails on every other call in every release so far, and on a directory that an older release damaged, 0.7.0's recall can fail or end the server process (both under "Things to keep an eye on").
+- **On `main`, not yet released (the release PR reads 0.8.0):**
+  - `myelin reindex` rebuilds the vector index from the stored text (#130).
+  - Recall and store no longer fail with "Nothing found on disk" on Windows and macOS, where ChromaDB's index cache was too small for a store's two collections (#134).
+  - A data directory that 0.6.0 or older damaged is reported and not searched, instead of failing or crashing on recall (#132).
+  - A recall result is one line that starts with the memory text (#133).
+- **Open branch:** `chore/restore-reindex-verdict`. `main` fails two tests, on Linux and on Windows: a line that tells a process its index is whole after a reindex was dropped when #132 was updated with `main`. The branch puts it back (and carries this plan update).
+- **Worth releasing as soon as that is merged and `main` is green.** On Windows and macOS about one data directory in forty fails on every other call in every release so far, and on a directory that an older release damaged, 0.7.0's recall can fail or end the server process (both under "Things to keep an eye on").
 
 ## Next up, in order
 
