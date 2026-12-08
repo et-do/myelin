@@ -97,10 +97,11 @@ release-please builds the changelog from squash-commit **titles** only.
   store guarded by its own lock. Tool calls run on worker threads and several
   server processes may share one data directory.
 - ChromaDB: several processes share a data directory and take turns on it.
-  Every code path that touches the collections runs inside
-  `Hippocampus._turn()`, with `changes_vectors=True` when it adds, replaces
-  or removes vectors and `searches=True` when it queries the index; nothing
-  outside the store touches them. Both kinds are refused on an index an
+  `ChromaStore` (`myelin/store/chroma.py`) owns the client and the two
+  collections. Every code path that touches the collections runs inside its
+  `turn()`, with `changes_vectors=True` when it adds, replaces or removes
+  vectors and `searches=True` when it queries the index; nothing outside
+  the store touches them. Both kinds are refused on an index an
   older release damaged, on which ChromaDB can crash. One store per data
   directory per process.
 - Agent namespaces: `agent_id=None` at the `Hippocampus` level means "all"

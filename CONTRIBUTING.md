@@ -281,7 +281,11 @@ Publishing uses OIDC (no API token). The trusted publisher must be configured at
 ```
 myelin/               # Core library
   store/              # Store path modules
-    hippocampus.py    # Vector store (ChromaDB) — embed + store + dual-path search
+    hippocampus.py    # Episodic store — what is stored, and the recall pipeline
+    chroma.py         # ChromaDB side — collections, turns between processes, reload
+    records.py        # A memory as ChromaDB records (metadata, bulk-load input)
+    reindex.py        # Rebuilding the vector index; telling when it lacks vectors
+    index_cache.py    # Room for both indexes in ChromaDB's cache (file limit)
     migrations.py     # Data-directory schema version + upgrade steps
     amygdala.py       # Input gate — rejects noise, near-duplicates
     prefrontal.py     # Auto-classifies memory_type via schema matching

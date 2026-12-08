@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from myelin.errors import DamagedIndexError
-from myelin.store import hippocampus as hippocampus_module
+from myelin.store import chroma as chroma_module
 from myelin.store import perirhinal as perirhinal_module
 from myelin.store.hippocampus import Hippocampus
 from tests.store.damaged_directory import damage
@@ -103,13 +103,13 @@ class TestAHealthyDirectory:
     ) -> None:
         """Reading every vector back takes a second per 20,000 records."""
         checked: list[str] = []
-        count = hippocampus_module.unreadable
+        count = chroma_module.unreadable
 
         def count_and_note(collection: object) -> int:
             checked.append(getattr(collection, "name", ""))
             return count(collection)
 
-        monkeypatch.setattr(hippocampus_module, "unreadable", count_and_note)
+        monkeypatch.setattr(chroma_module, "unreadable", count_and_note)
         monkeypatch.setattr(perirhinal_module, "unreadable", count_and_note)
         store = open_store(data_dir)
 
@@ -129,7 +129,7 @@ class TestAHealthyDirectory:
         def never(_collection: object) -> int:
             raise AssertionError("no other process can have damaged it")
 
-        monkeypatch.setattr(hippocampus_module, "unreadable", never)
+        monkeypatch.setattr(chroma_module, "unreadable", never)
         store = Hippocampus(ephemeral=True, embedder=WordHashEmbedder())
 
         store.store(COFFEE)
