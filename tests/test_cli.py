@@ -223,7 +223,7 @@ class TestCmdServe:
     def test_serve_calls_server_main(self) -> None:
         with (
             patch("sys.argv", ["myelin", "serve"]),
-            patch("myelin.cli.cmd_serve") as mock_serve,
+            patch("myelin.mcp.main") as mock_serve,
         ):
             main()
         mock_serve.assert_called_once()
