@@ -5,8 +5,8 @@ What is in progress, what comes next, and the backlog. Finished work is not list
 ## Where things stand (8 Dec 2026)
 
 - **Released:** 0.8.0 (7 Dec 2026): `myelin reindex`; recall and store no longer fail with "Nothing found on disk" on Windows and macOS; a directory that 0.6.0 or older damaged is reported and not searched. `CHANGELOG.md` has the list.
-- **On `main`, not yet released:** the store as three classes (#137, #140, #141). No change in behaviour.
-- **Open branches, to merge in this order:** `fix/github-import-incremental`, then `refactor/cli-package` on top of it (the command line as a package, `myelin/cli/`; this plan update).
+- **On `main`, not yet released:** `github-import --incremental` skips the commits it has read (#142); the store as three classes (#137, #140, #141), no change in behaviour.
+- **Open branch:** `refactor/cli-package` (the command line as a package, `myelin/cli/`; this plan update).
 - **Known bug, not fixed yet:** a vault written by `obsidian-export` does not come back as it went out, and importing it into the store it came from stores most memories a second time. Item 3 has the details; it is the next PR (`fix/obsidian-round-trip`).
 
 ## Next up, in order
@@ -51,7 +51,6 @@ One branch and one PR into `main` per item.
        - Every memory comes back with the tags `- myelin`: the exporter writes the tags as a YAML list, the importer reads one line. The memory's own tags are lost.
        - A memory whose own text has a line starting with `## Related` is cut off there, because the importer removes everything from the first such line and not only the links the exporter added at the end.
        - A memory without a type comes back as type `general`, the name of the folder the exporter puts it in.
-     - `github-import --incremental` never skipped a commit: it asked git for full commit ids and recorded the first eight characters. Fixed on `fix/github-import-incremental`.
      - The pattern that reads `key: value` lines of a file header exists three times (`cli/transfer.py`, `integrations/obsidian.py`, `integrations/ingest.py`) and runs past the end of the line: a key with nothing after the colon takes the next line as its value.
      - `export-md` and `import-md` read and write their files inside the command, while the other formats have an adapter in `integrations/`. Four commands open the record of incremental runs (`sync.db`) themselves; by the layout rule the engine should own it.
      - `import` counts a memory as imported only when it was stored, the other imports also when it replaced one. `export` and `import` open their JSON file without naming an encoding, which on Windows is not UTF-8.
