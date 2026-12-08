@@ -944,6 +944,7 @@ def cmd_github_import(args: argparse.Namespace, engine: MemoryEngine) -> None:
     registry = None
     only_shas: frozenset[str] | None = None
     only_ids: frozenset[str] | None = None
+    new_shas: list[str] = []
     src_key = str(repo)
 
     if args.incremental:
@@ -990,7 +991,6 @@ def cmd_github_import(args: argparse.Namespace, engine: MemoryEngine) -> None:
         raise SystemExit(1) from exc
 
     stored = skipped = 0
-    imported_shas: list[str] = []
     for content, meta in pairs:
         store_result = engine.store(
             content,
@@ -1002,15 +1002,14 @@ def cmd_github_import(args: argparse.Namespace, engine: MemoryEngine) -> None:
         )
         if store_result.get("status") in {"stored", "updated"}:
             stored += 1
-            src = meta.get("source", "")
-            if src.startswith("git:"):
-                imported_shas.append(src[4:])
         else:
             skipped += 1
 
     if registry is not None:
-        if imported_shas:
-            registry.record_items("github-commits", src_key, imported_shas)
+        # Every commit that was read is remembered, also one the store turned
+        # down as a duplicate: reading it again would end the same way.
+        if new_shas:
+            registry.record_items("github-commits", src_key, new_shas)
         suffix = f" ({unchanged_commits} commits already up to date)"
     else:
         suffix = ""
