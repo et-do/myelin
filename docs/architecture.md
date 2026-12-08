@@ -92,7 +92,7 @@ This document describes Myelin's internal pipeline in detail — how memories ar
 - Matches query against **10 scope patterns**: `auth`, `database`, `deploy`, `security`, `testing`, `api`, `frontend`, `backend`, `billing`, `monitoring`
 - `"What … did we pick"` → `memory_type = "semantic"`, `scope = "auth"`
 
-**2. Multi-Probe** — `store/hippocampus.py` (3 query variants)
+**2. Multi-Probe** — `recall/pipeline.py` (3 query variants)
 - **Probe 1**: original query — `"What auth approach did we pick?"`
 - **Probe 2**: keyword-focused — top 8 extracted keywords joined as text
 - **Probe 3**: entity-expanded — spreads seed keywords through the neocortex entity graph, appends related entities discovered via co-occurrence
@@ -102,7 +102,7 @@ This document describes Myelin's internal pipeline in detail — how memories ar
 Each probe passes through these stages:
 
 - **a. Perirhinal gist search** (`store/perirhinal.py`) — queries the summary collection for familiar sessions, returns top-k `parent_id`s ranked by gist similarity
-- **b. Dual-pathway ChromaDB search** (`store/hippocampus.py`):
+- **b. Dual-pathway ChromaDB search** (`recall/pipeline.py`):
   - *Filtered path*: applies auto-inferred `memory_type` + `scope` as ChromaDB `where` clause
   - *Unfiltered path*: applies only explicit params (`project`, `language`)
   - Merges by lowest distance per ID — prevents auto-filters from excluding relevant results
@@ -118,9 +118,9 @@ Each probe passes through these stages:
 - **g. Time-cell boost** (`recall/time_cells.py`) — detects temporal expressions (`"3 days ago"`, `"last Tuesday"`, `"in March"`) with ± buffer windows (±1 day for days, ±3 for weeks, ±7 for months):
   - Recency formula: `boost = 2^(-age_days / half_life_days)`
   - Additive: `score += temporal_boost (0.6)` for date-range matches
-- **h. Lateral inhibition** (`store/hippocampus.py`) — max `lateral_k` (1) result per session/scope, keeps highest-scoring per group
+- **h. Lateral inhibition** (`recall/pipeline.py`) — max `lateral_k` (1) result per session/scope, keeps highest-scoring per group
 
-**4. Multiprobe Merge** — `store/hippocampus.py`
+**4. Multiprobe Merge** — `recall/pipeline.py`
 - Pools all candidates from 3 probes, keeps best score per memory ID
 - Re-scores merged pool with cross-encoder against original query (at `α/2` blending weight to preserve per-probe rankings)
 - Soft recency gradient: `score *= 1.0 + 0.1 × 2^(-age / half_life)`

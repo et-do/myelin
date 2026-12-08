@@ -281,7 +281,7 @@ Publishing uses OIDC (no API token). The trusted publisher must be configured at
 ```
 myelin/               # Core library
   store/              # Store path modules
-    hippocampus.py    # Episodic store — what is stored, and the recall pipeline
+    hippocampus.py    # Episodic store — storing, forgetting, reading back
     chroma.py         # ChromaDB side — collections, turns between processes, reload
     records.py        # A memory as ChromaDB records (metadata, bulk-load input)
     reindex.py        # Rebuilding the vector index; telling when it lacks vectors
@@ -296,6 +296,8 @@ myelin/               # Core library
     consolidation.py  # Offline replay — entity extraction + graph building
     thalamus.py       # Pinned memories + recency tracking
   recall/             # Recall path modules
+    pipeline.py       # The recall pipeline — what is searched, in which order
+    stages.py         # What each ranking stage does to a score
     query_planner.py  # Auto-infers filters from query
     activation.py     # Hebbian co-access learning
     decay.py          # TTL pruning of stale memories

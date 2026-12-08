@@ -123,18 +123,18 @@ def _profile_recall(hc: Hippocampus, query: str, label: str) -> None:
 
     # Phase breakdown via isolated calls
     # 1. Embedding
-    _, emb_ms = _timed("embed", hc._embedder.encode, query)
+    _, emb_ms = _timed("embed", hc.embedder.encode, query)
     print(f"  Embedding:     {emb_ms:7.1f} ms")
 
     # 2. ChromaDB search
-    embedding = hc._embedder.encode(query).tolist()
+    embedding = hc.embedder.encode(query).tolist()
     n_retrieve = min(
         hc._settings.default_n_results * hc._settings.recall_over_factor,
-        hc._collection.count(),
+        hc._chroma.memories.count(),
     )
 
     def _search() -> Any:
-        return hc._collection.query(
+        return hc._chroma.memories.query(
             query_embeddings=[embedding],
             n_results=n_retrieve,
             include=["documents", "metadatas", "distances"],
@@ -144,20 +144,22 @@ def _profile_recall(hc: Hippocampus, query: str, label: str) -> None:
     print(f"  ChromaDB query:{search_ms:7.1f} ms")
 
     # 3. Gist search
-    if hc._summaries.count() > 0:
-        gist_k = min(hc._settings.perirhinal_top_k, hc._summaries.count())
-        _, gist_ms = _timed("gist", hc._summaries.search, embedding, n_results=gist_k)
+    if hc._chroma.summaries.count() > 0:
+        gist_k = min(hc._settings.perirhinal_top_k, hc._chroma.summaries.count())
+        _, gist_ms = _timed(
+            "gist", hc._chroma.summaries.search, embedding, n_results=gist_k
+        )
         print(f"  Gist search:   {gist_ms:7.1f} ms")
 
     # 4. Cross-encoder (if wired)
-    if hc._reranker is not None and results:
+    if hc.reranker is not None and results:
         passages = [r.memory.content for r in results]
-        _, ce_ms = _timed("ce", hc._reranker.rerank, query, passages)
+        _, ce_ms = _timed("ce", hc.reranker.rerank, query, passages)
         print(f"  Cross-encoder: {ce_ms:7.1f} ms  ({len(passages)} passages)")
 
     print(f"  {'─' * 40}")
-    gist_adj = gist_ms if hc._summaries.count() > 0 else 0
-    ce_adj = ce_ms if hc._reranker and results else 0
+    gist_adj = gist_ms if hc._chroma.summaries.count() > 0 else 0
+    ce_adj = ce_ms if hc.reranker and results else 0
     phase_sum = emb_ms + search_ms + gist_adj + ce_adj
     overhead = total_ms - phase_sum
     print(f"  Sum of phases: {phase_sum:7.1f} ms")
@@ -186,8 +188,8 @@ def main() -> None:
         t0 = time.perf_counter()
         _populate(hc)
         pop_ms = (time.perf_counter() - t0) * 1000
-        n_chunks = hc._collection.count()
-        n_gists = hc._summaries.count()
+        n_chunks = hc._chroma.memories.count()
+        n_gists = hc._chroma.summaries.count()
         print(f"  Store: {pop_ms:.0f} ms ({n_chunks} chunks, {n_gists} gists)")
 
         # Warm-up recall (first call loads model caches)
