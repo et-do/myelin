@@ -2,11 +2,11 @@
 
 What is in progress, what comes next, and the backlog. Finished work is not listed here: see `CHANGELOG.md` for what shipped and `git log` for the rest. Working rules live in `.claude/CLAUDE.md` and `CONTRIBUTING.md`.
 
-## Where things stand (7 Dec 2026)
+## Where things stand (8 Dec 2026)
 
 - **Released:** 0.8.0 (7 Dec 2026): `myelin reindex`; recall and store no longer fail with "Nothing found on disk" on Windows and macOS; a directory that 0.6.0 or older damaged is reported and not searched. `CHANGELOG.md` has the list.
 - **On `main`, not yet released:** nothing.
-- **Open branches, bottom first:** `chore/structure-findings` (the structure review under item 3; pushed, no pull request yet), then `refactor/public-record-access` on top of it (step 1 of that review; this plan update).
+- **Open branch:** `refactor/chroma-store` (the ChromaDB side of the store as a class of its own, `myelin/store/chroma.py`; this plan update).
 
 ## Next up, in order
 
@@ -34,18 +34,17 @@ One branch and one PR into `main` per item.
      - The package sits at the repository root. Decide between that and a `src/` layout once, and write down why.
      - The brain-region names are the product's vocabulary. Decide whether every module keeps one or whether helpers get plain names; `docs/architecture.md` should carry the mapping either way.
    - Structure, measured on 7 Dec 2026:
-     - `Hippocampus` is one class of 1,441 lines and 39 methods that does five jobs: the recall pipeline (730 lines), storing (201), the ChromaDB connection and the turns between processes (174), maintenance such as reindex and the damage check (159), forgetting and plain reads (104). Its file went from 1,246 lines at 0.6.0 to 1,572 in four days: every fix went into the same class.
+     - `Hippocampus` was one class of 1,441 lines and 39 methods doing five jobs. The ChromaDB connection, the turns between processes, the damage check and reindex are `ChromaStore` (`store/chroma.py`, 361 lines) since `refactor/chroma-store`. Left in `Hippocampus` (1,262 lines, 36 methods): the recall pipeline (730 lines), storing (about 290 with the bulk load), forgetting and plain reads.
      - `store` and `recall` import each other (five import lines one way, one the other).
      - 22 of 305 functions are longer than 60 lines: `obsidian.export` 304, `cli.main` 252 (every command's arguments), `_inject_gist_results` 167, `_store_impl` 134, `MemoryEngine.store` 130.
      - Tests and benchmarks reached the store's private attributes (`_collection`, `_client`, `_summaries`) in 42 places. Since `refactor/public-record-access` they use `load_embedded`, `update_metadata` and `dump`; what is left is in the store's own tests (11 places) and in `benchmarks/profile_recall.py`, which times the steps of a recall one by one and has to be rewritten or deleted when the pipeline moves.
-     - ChromaDB's objects are typed `Any` (33 uses in `hippocampus.py`), so mypy checks nothing in the code that broke most often.
+     - ChromaDB's objects are typed `Any` in `hippocampus.py` and `chroma.py`, so mypy checks nothing in the code that broke most often.
      - Nothing stops growth: ruff has no size or complexity rule. (`SLF001`, private member access, is on for the package and the benchmarks since `refactor/public-record-access`.)
    - Proposed order for the structure, each its own `refactor:` PR with identical recall results:
-     1. The ChromaDB directory as a class of its own in `store/`: client, collections, `_turn`, reloading, the damage check, reindex. Those 330 lines are where the bugs of 5 to 7 Dec were. `Hippocampus` then holds no client.
-     2. The recall pipeline to `recall/`, as a class that is given that directory, the embedder and the reranker. `store` then no longer imports `recall`, and `Hippocampus` is about 450 lines of storing, forgetting and reading.
-     3. `cli.py` as a package, each command's arguments beside its function.
-     4. A ratchet: ruff's `PLR0915` and `C901` set at today's worst values and lowered as functions are split.
-     5. The names (above) last, because they touch every file.
+     1. The recall pipeline to `recall/`, as a class that is given the `ChromaStore`, the embedder and the reranker. `store` then no longer imports `recall`, and `Hippocampus` is about 450 lines of storing, forgetting and reading. `Hippocampus._collection` and `._summaries` are properties over the `ChromaStore` until then, so the pipeline's code did not have to change in the step before.
+     2. `cli.py` as a package, each command's arguments beside its function.
+     3. A ratchet: ruff's `PLR0915` and `C901` set at today's worst values and lowered as functions are split.
+     4. The names (above) last, because they touch every file.
    - The MCP surface: tool annotations (`readOnlyHint`, `destructiveHint`) and `isError` on rejections, both in the backlog below; `"reason": null` in every store result.
    - The README has about 800 lines. Decide what moves to `docs/`.
    - The backlog below has 43 unscheduled entries. Delete the ones nobody will build.
@@ -85,9 +84,9 @@ One branch and one PR into `main` per item.
 
 - **No automatic backup before an upgrade (decided Dec 2026).** `myelin backup <folder>` is the manual step. Nothing asks or copies by itself: installing a new version runs none of our code, the first thing to open the data afterwards is usually an editor's MCP server with no terminal to ask on, and migrations are additive, idempotent and change metadata only, so an interrupted one is simply run again. Revisit when a migration first has to rewrite or delete stored values, or a ChromaDB major changes its on-disk format: that step should then take its own snapshot before it runs.
 - **How `myelin backup` stays consistent.** It takes a turn like every other process (next entry), so none of them writes during the copy. For processes of older releases, which do not take turns, it also holds the write lock of ChromaDB's database while it copies the index files, and copies them again if they changed meanwhile. That rests on ChromaDB saving its index files before it records the save in its database (traced with 1.5.9; 833 backups taken while another process wrote all opened complete). Re-check the order when ChromaDB's major version changes.
-- **How processes share a data directory (`myelin/lock.py`, `Hippocampus._turn`).** ChromaDB's embedded client assumes it is alone: it loads the vector index once, never applies what another process writes, and saves its own copy over the files every 1000 records. So every operation on ChromaDB holds a lock file (`myelin.lock`), and a process that finds another one changed vectors closes its ChromaDB client and opens it again before it does anything.
+- **How processes share a data directory (`myelin/lock.py`, `ChromaStore.turn`).** ChromaDB's embedded client assumes it is alone: it loads the vector index once, never applies what another process writes, and saves its own copy over the files every 1000 records. So every operation on ChromaDB holds a lock file (`myelin.lock`), and a process that finds another one changed vectors closes its ChromaDB client and opens it again before it does anything.
   - Rests on, measured with ChromaDB 1.5.9: closing the last client on a directory drops the index from memory and writes nothing; opening one loads the files and replays the log. Re-check both when ChromaDB's major version changes; `tests/store/test_shared_directory.py` runs two real processes past an index save.
-  - Every code path that touches the collections must be inside `_turn`, with `changes_vectors=True` when it adds, replaces or removes vectors and `searches=True` when it queries the index. The benchmarks reach into `_collection` directly; they run alone on their own directory.
+  - Every code path that touches the collections must be inside `ChromaStore.turn`, with `changes_vectors=True` when it adds, replaces or removes vectors and `searches=True` when it queries the index. The benchmarks reach into `_collection` directly; they run alone on their own directory.
   - One store per directory per process. ChromaDB shares one index copy between all clients of a process, so a second store (or one dropped without `close()`) keeps it from reloading; the store raises an error then instead of going on with a stale copy.
   - A process running 0.6.0 or older does not take turns. The README tells users to restart every client after an upgrade; nothing detects one that was not.
   - The lock is `flock` / `msvcrt.locking`. Across machines on a network filesystem it may not hold, which is why the README now says one machine at a time for a shared drive.
@@ -119,6 +118,7 @@ One branch and one PR into `main` per item.
 
 ## Benchmarks and evaluation
 
+- [ ] The production scenario depends on the day it runs: "what happened with search last week" returns one result more on a Monday, when "yesterday" is part of last week, and scores carry today's date. Compare before and after on the same day. Fixing the scenario's clock would remove that.
 - [ ] Larger smoke sample: 2 LongMemEval questions per category means one flip moves a category 50 points.
 - [ ] A single conversation turn longer than `chunk_max_chars` is stored as one chunk (tail not embedded). Splitting it changes benchmark inputs, so measure before and after.
 - [ ] The production scenario was never run against pre-0.4 code to confirm it fails there (old code no longer installs with current dependencies).

@@ -10,21 +10,13 @@ metadata for filtered retrieval. Handles:
 from __future__ import annotations
 
 import logging
-import shutil
 import threading
-from collections.abc import Callable, Iterable, Iterator, Sequence
-from contextlib import contextmanager
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-import chromadb
-
 from ..config import MyelinSettings, settings
-from ..errors import DamagedIndexError
-from ..lock import DataDirLock
 from ..log import suppress_noisy_loggers
 from ..models import Memory, MemoryMetadata, RecallResult, ScoreStep
 from ..recall.query_planner import plan as plan_query
@@ -44,19 +36,17 @@ from ..recall.time_cells import (
     recency_boost,
 )
 from .amygdala import passes_gate
+from .chroma import ChromaStore
 from .chunking import chunk
 from .entorhinal import (
     extract_keywords,
     topic_overlap,
 )
-from .index_cache import make_room
-from .migrations import migrate, stored_version
 from .neocortex import SemanticNetwork
 from .perirhinal import SummaryIndex, summarise
 from .prefrontal import classify_memory_type
 from .records import EmbeddedMemory, attach_context, chroma_metadata, records_of
 from .redaction import redact
-from .reindex import finish_interrupted, index_directories, rebuild, unreadable
 
 if TYPE_CHECKING:
     from sentence_transformers import SentenceTransformer
@@ -65,28 +55,8 @@ suppress_noisy_loggers()
 
 logger = logging.getLogger(__name__)
 
-# How long an operation waits for another process to finish its turn.
-_TURN_WAIT_SECONDS = 60.0
-
 # ChromaDB limits how many records one call may add.
 _LOAD_BATCH = 5000
-
-
-@dataclass
-class _IndexCopy:
-    """ChromaDB's copy of one directory's vector index in this process.
-
-    ChromaDB keeps one per directory, shared by every client the process has
-    on it, and loads it from disk again only once all of them are closed.
-    """
-
-    clients: int = 0  # stores of this process that have the directory open
-    generation: str = ""  # the mark on the directory (myelin.lock) it matches
-    unreadable: int | None = None  # records without a vector; None: not counted
-
-
-_index_copies: dict[str, _IndexCopy] = {}
-_index_copies_lock = threading.Lock()
 
 
 def _matches_where(meta: dict[str, Any], where: dict[str, Any]) -> bool:
@@ -143,172 +113,34 @@ class Hippocampus:
         reranker: Neocortex | None = None,
         semantic_network: SemanticNetwork | None = None,
     ) -> None:
-        make_room()  # before ChromaDB opens anything: see index_cache.py
         self._settings = cfg or settings
         self._embedder: Any = embedder or _LazyEmbedder(self._settings.embedding_model)
         # Neocortex — optional cross-encoder for deliberative re-ranking
         self._reranker = reranker
         # Semantic network — optional entity graph for spreading activation
         self._semantic_network = semantic_network
-        # Concurrency safety — RLock allows re-entrant calls from same thread
-        self._lock = threading.RLock()
-        # Set when other processes may work on the same directory; they and
-        # this store then take turns (see _turn and myelin.lock).
-        self._shared: DataDirLock | None = None
-        self._index = _IndexCopy()
-        self._turn_depth = 0
-        self._turn_advanced = False
-        self._client: Any = None
-        self._collection: Any = None
-        if client is not None or ephemeral:
-            # An in-memory client shares its state between instances, so each
-            # store gets collections of its own.
-            self._client = client or chromadb.EphemeralClient()
-            self._coll_name = f"memories_{uuid4().hex[:12]}"
-            self._summaries_name = self._coll_name.replace("memories", "summaries")
-            self._open_collections()
-            migrate(self._collection)
-        else:
-            self._settings.ensure_dirs()
-            self._coll_name = "memories"
-            self._summaries_name = "summaries"
-            self._chroma_path = str(self._settings.data_dir / "chroma")
-            with _index_copies_lock:
-                self._index = _index_copies.setdefault(self._chroma_path, _IndexCopy())
-            self._shared = DataDirLock(self._settings.data_dir)
-            try:
-                # Migrations change metadata only, so the others' copies of
-                # the vector index stay valid.
-                with self._turn():
-                    migrate(self._collection)
-            except BaseException:
-                self.close()
-                raise
-
-    def _open_collections(self) -> None:
-        if self._shared is not None:
-            # A reindex of an earlier process may have been stopped half way.
-            finish_interrupted(self._client, (self._coll_name, self._summaries_name))
-        self._collection = self._client.get_or_create_collection(
-            name=self._coll_name,
-            metadata={
-                "hnsw:space": "cosine",
-                "embedding_model": self._settings.embedding_model,
-            },
-        )
-        # Perirhinal cortex — gist summaries for two-stage recall
-        self._summaries = SummaryIndex(
-            self._client,
-            self._embedder,
-            collection_name=self._summaries_name,
+        # The two collections, and the turns other processes and this one
+        # take on them: every use of the collections is inside one.
+        self._chroma = ChromaStore(
+            self._settings, self._embedder, client=client, ephemeral=ephemeral
         )
 
-    @contextmanager
-    def _turn(
-        self,
-        *,
-        searches: bool = False,
-        changes_vectors: bool = False,
-        rebuilds_index: bool = False,
-    ) -> Iterator[None]:
-        """Run one operation on ChromaDB while no other process does.
+    @property
+    def _collection(self) -> Any:
+        """The memories collection as it is open now (a reload replaces it)."""
+        return self._chroma.memories
 
-        ChromaDB keeps the vector index in memory and never notices what
-        another process adds (see :mod:`myelin.lock`).  Every operation
-        therefore holds the directory's lock, and starts by reloading the
-        index if another process has changed vectors since this one last
-        looked.  An operation that adds, replaces or removes vectors says so
-        with *changes_vectors*, which tells the other processes to reload.
-
-        Changing metadata alone (access counts, migrations) is not announced:
-        ChromaDB reads metadata from its database each time.  It still needs
-        the turn, because any write can make ChromaDB save this process's
-        copy of the index, and that copy has to be complete.
-
-        The copy belongs to the process, not to this store (see
-        :class:`_IndexCopy`): a second store on the directory in the same
-        process shares it, and sees this one's changes without reloading.
-
-        An operation that queries the index says so with *searches*.  It and
-        every operation that changes vectors is refused when the index lacks
-        vectors for stored records (see :meth:`unreadable_vectors`): ChromaDB
-        can take the process down on such an index.  Only :meth:`reindex`,
-        which repairs it, passes *rebuilds_index* instead.
-        """
-        with self._lock:
-            shared = self._shared
-            if shared is None:  # in-memory: no other process can see it
-                yield
-                return
-            outermost = self._turn_depth == 0
-            if outermost:
-                shared.acquire(_TURN_WAIT_SECONDS)
-            self._turn_depth += 1
-            try:
-                if outermost:
-                    self._catch_up(shared)
-                if searches or changes_vectors:
-                    self._require_whole_index()
-                if (changes_vectors or rebuilds_index) and not self._turn_advanced:
-                    self._index.generation = shared.advance()
-                    self._turn_advanced = True
-                yield
-            finally:
-                self._turn_depth -= 1
-                if outermost:
-                    self._turn_advanced = False
-                    shared.release()
-
-    def _catch_up(self, shared: DataDirLock) -> None:
-        """Make ChromaDB's copy of the index the one that is on disk."""
-        index = self._index
-        if index.clients and shared.generation() != index.generation:
-            others = index.clients - (self._client is not None)
-            if others:
-                raise RuntimeError(
-                    f"Another process changed the memories in "
-                    f"{self._settings.data_dir}, and ChromaDB only loads them "
-                    f"again once every store this process has on the directory "
-                    f"is closed: {others} other(s) are open.  Use one store "
-                    f"(one MemoryEngine) per data directory in a process."
-                )
-            logger.info("another process changed the memories; reloading the index")
-            self._release_client()
-            if index.unreadable:  # it may have been a reindex
-                index.unreadable = None
-        if self._client is None:
-            self._open_client(shared)
-
-    def _open_client(self, shared: DataDirLock) -> None:
-        index = self._index
-        self._client = chromadb.PersistentClient(path=self._chroma_path)
-        with _index_copies_lock:
-            if index.clients == 0:  # no copy yet: ChromaDB loads one from now on
-                index.generation = shared.generation()
-            index.clients += 1
-        self._open_collections()
-
-    def _release_client(self) -> None:
-        client, self._client = self._client, None
-        if client is not None:
-            try:
-                client.close()
-            finally:
-                with _index_copies_lock:
-                    self._index.clients -= 1
+    @property
+    def _summaries(self) -> SummaryIndex:
+        """Perirhinal cortex: gist summaries for two-stage recall."""
+        return self._chroma.summaries
 
     def close(self) -> None:
         """Give up ChromaDB's files and memory.
 
         A later operation opens them again.
         """
-        with self._lock:
-            if self._shared is not None:
-                self._release_client()
-                if self._index.clients == 0:
-                    # The next store loads the index from disk and looks at
-                    # it with fresh eyes.
-                    self._index.unreadable = None
+        self._chroma.close()
 
     @property
     def embedder(self) -> Any:
@@ -362,7 +194,7 @@ class Hippocampus:
             content, redacted = redact(content)
             if redacted and self._settings.secret_scan == "reject":
                 return None
-        with self._turn(changes_vectors=True):
+        with self._chroma.turn(changes_vectors=True):
             memory = self._store_impl(content, metadata, overwrite=overwrite)
         if memory is not None:
             memory.redacted = redacted
@@ -537,7 +369,7 @@ class Hippocampus:
         12. Spreading activation — entity-graph post-retrieval boost
         13. Trim to n
         """
-        with self._turn(searches=True):
+        with self._chroma.turn(searches=True):
             return self._recall_impl(
                 query,
                 n_results=n_results,
@@ -972,7 +804,7 @@ class Hippocampus:
     def _delete_chunks(self, ids: list[str]) -> int:
         """Delete chunks by ID, along with gists that no longer describe anything.
 
-        Caller must hold self._lock.  A per-chunk gist goes with its chunk; a
+        Caller must hold a turn.  A per-chunk gist goes with its chunk; a
         memory-level gist goes once the last chunk of that memory is gone.
         Returns the number of chunks that existed and were deleted.
         """
@@ -1001,7 +833,7 @@ class Hippocampus:
     def _delete_memory_by_parent_id(self, parent_id: str) -> None:
         """Delete every chunk and gist of one stored memory.
 
-        Caller must hold self._lock.
+        Caller must hold a turn.
         """
         chunks = self._collection.get(where={"parent_id": parent_id}, include=[])
         self._delete_chunks(chunks["ids"])
@@ -1011,7 +843,7 @@ class Hippocampus:
 
         Returns False when no memory has that ID.
         """
-        with self._turn(changes_vectors=True):
+        with self._chroma.turn(changes_vectors=True):
             hit = self._collection.get(ids=[memory_id], include=["metadatas"])
             if not hit["ids"]:
                 return False
@@ -1023,7 +855,7 @@ class Hippocampus:
 
     def forget_batch(self, memory_ids: list[str]) -> int:
         """Remove individual chunks by ID (decay, eviction). Returns count deleted."""
-        with self._turn(changes_vectors=True):
+        with self._chroma.turn(changes_vectors=True):
             return self._delete_chunks(memory_ids)
 
     # ------------------------------------------------------------------
@@ -1031,17 +863,17 @@ class Hippocampus:
     # ------------------------------------------------------------------
 
     def count(self) -> int:
-        with self._turn():
+        with self._chroma.turn():
             return int(self._collection.count())
 
     @property
     def schema_version(self) -> int:
         """Schema version of the data on disk (see ``store.migrations``)."""
-        return stored_version(self._collection)
+        return self._chroma.schema_version
 
     def check_integrity(self) -> dict[str, Any]:
         """Verify data consistency between memories and summaries."""
-        with self._turn():
+        with self._chroma.turn():
             mem_count = int(self._collection.count())
             summary_count = self._summaries.count()
         return {
@@ -1052,7 +884,7 @@ class Hippocampus:
 
     def get_all_metadata(self) -> list[dict[str, Any]]:
         """Metadata for all memories (used by decay sweep)."""
-        with self._turn():
+        with self._chroma.turn():
             result = self._collection.get(include=["metadatas"])
             _metas = result["metadatas"]
             if _metas is None:
@@ -1061,7 +893,7 @@ class Hippocampus:
 
     def get_all_content(self) -> list[dict[str, str]]:
         """IDs and content for all memories (used by consolidation replay)."""
-        with self._turn():
+        with self._chroma.turn():
             result = self._collection.get(include=["documents"])
             _docs = result["documents"]
             if _docs is None:
@@ -1087,7 +919,7 @@ class Hippocampus:
         counts and everything keyed by id (pins, co-access links) stay as
         they are.
         """
-        with self._turn(changes_vectors=fix):
+        with self._chroma.turn(changes_vectors=fix):
             stored = self._collection.get(include=["documents", "metadatas"])
             findings: list[dict[str, Any]] = []
             ids: list[str] = []
@@ -1159,7 +991,7 @@ class Hippocampus:
                 summaries.append(
                     (parent_id or ids[-1], item.summary, item.summary_embedding)
                 )
-        with self._turn(changes_vectors=True):
+        with self._chroma.turn(changes_vectors=True):
             for start in range(0, len(ids), _LOAD_BATCH):
                 end = start + _LOAD_BATCH
                 self._collection.add(
@@ -1175,7 +1007,7 @@ class Hippocampus:
         self, memory_id: str, fields: dict[str, str | int | float]
     ) -> None:
         """Change metadata fields of one stored chunk; its other fields stay."""
-        with self._turn():
+        with self._chroma.turn():
             self._collection.update(ids=[memory_id], metadatas=[fields])
 
     def dump(self, *, vectors: bool = False) -> dict[str, list[dict[str, Any]]]:
@@ -1186,7 +1018,7 @@ class Hippocampus:
         ``vector``.  Asking for the vectors of an index that lacks some (see
         :meth:`unreadable_vectors`) raises ChromaDB's error.
         """
-        with self._turn():
+        with self._chroma.turn():
             return {
                 "memories": records_of(self._collection, vectors=vectors),
                 "summaries": self._summaries.records(vectors=vectors),
@@ -1195,104 +1027,28 @@ class Hippocampus:
     def unreadable_vectors(self) -> int:
         """How many memories and summaries have no vector in the index.
 
-        Such a record is stored but cannot be found, and a search of an index
-        that lacks vectors can fail or take the process down.  Releases
-        before 0.7.0 could leave a directory like that (see
-        :mod:`myelin.store.reindex`); :meth:`reindex` repairs it.
-
-        Counted once per process, and again after another process changed an
-        index that was found damaged.
+        Such a record is stored but cannot be found; searching and changing
+        the store is refused until :meth:`reindex` has repaired it (see
+        :meth:`ChromaStore.unreadable_vectors`).
         """
-        with self._turn():
-            return self._unreadable()
-
-    def _unreadable(self) -> int:
-        if self._shared is None:  # in-memory: no other process ever wrote it
-            return 0
-        index = self._index
-        if index.unreadable is None:
-            index.unreadable = (
-                unreadable(self._collection) + self._summaries.unreadable()
-            )
-            if index.unreadable:
-                logger.warning(
-                    "%d records in %s have no vector; run `myelin reindex`",
-                    index.unreadable,
-                    self._settings.data_dir,
-                )
-        return index.unreadable
-
-    def _require_whole_index(self) -> None:
-        """Keep searches and changes away from an index that lacks vectors."""
-        missing = self._unreadable()
-        if missing:
-            raise DamagedIndexError(
-                f"{missing} memories or summaries in {self._settings.data_dir} "
-                f"have no vector in the index: they cannot be found, and a "
-                f"search can fail.  A release before 0.7.0 let processes that "
-                f"shared the directory overwrite each other's index.  The text "
-                f"is all still stored: run `myelin reindex` to rebuild the index."
-            )
+        return self._chroma.unreadable_vectors()
 
     def reindex(
         self, progress: Callable[[int, int], None] | None = None
     ) -> dict[str, int]:
         """Embed every memory and summary again and build the vector index anew.
 
-        For a directory whose index no longer matches what is stored (see
-        :mod:`myelin.store.reindex`) and after a change of embedding model.
-        Text, metadata and ids stay as they are.  Other processes on the
-        directory wait until it is done and then load the new index.
-
         *progress* is called with the number of records done and the total.
-        Returns how many ``memories`` and ``summaries`` were embedded.
+        Returns how many ``memories`` and ``summaries`` were embedded (see
+        :meth:`ChromaStore.reindex`).
         """
-        with self._turn(rebuilds_index=True):
-            names = (self._coll_name, self._summaries_name)
-            # ChromaDB does not remove the index files of a collection that
-            # is deleted.  When the directory holds nothing but these two
-            # collections, every index directory in it is about to be one.
-            replaced: set[Path] = set()
-            if self._shared is not None:
-                found = {c.name for c in self._client.list_collections()}
-                if found <= set(names):
-                    replaced = index_directories(Path(self._chroma_path))
-            total = sum(int(self._client.get_collection(n).count()) for n in names)
-            done = 0
-
-            def on_batch(size: int) -> None:
-                nonlocal done
-                done += size
-                if progress is not None:
-                    progress(done, total)
-
-            memories = rebuild(
-                self._client,
-                self._coll_name,
-                self._embedder,
-                metadata={"embedding_model": self._settings.embedding_model},
-                on_batch=on_batch,
-            )
-            summaries = rebuild(
-                self._client, self._summaries_name, self._embedder, on_batch=on_batch
-            )
-            self._index.unreadable = 0
-            if self._shared is None:
-                self._open_collections()
-            else:
-                # ChromaDB keeps the files of the old index open until its
-                # client is closed, and Windows does not delete open files.
-                self._release_client()
-                for directory in replaced:
-                    shutil.rmtree(directory, ignore_errors=True)
-                self._open_client(self._shared)
-        return {"memories": memories, "summaries": summaries}
+        return self._chroma.reindex(progress)
 
     def get_by_ids(self, ids: list[str]) -> list[Memory]:
         """Retrieve specific memories by ID (used by thalamic buffer)."""
         if not ids:
             return []
-        with self._turn():
+        with self._chroma.turn():
             result = self._collection.get(ids=ids, include=["documents", "metadatas"])
             _docs = result["documents"]
             _metas = result["metadatas"]
@@ -1591,7 +1347,7 @@ class Hippocampus:
             return
         now = datetime.now(UTC).isoformat()
         ids = [m.id for m in memories]
-        # NOTE: called within _recall_impl which already holds self._lock
+        # NOTE: called within _recall_impl, which already holds a turn
         current = self._collection.get(ids=ids, include=["metadatas"])
         _metas = current["metadatas"]
         if _metas is None:

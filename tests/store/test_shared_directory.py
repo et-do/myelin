@@ -18,8 +18,8 @@ from typing import Any
 import pytest
 
 from myelin.lock import DataDirLock, DataDirLockedError
-from myelin.store import hippocampus as hippocampus_module
-from myelin.store.hippocampus import Hippocampus
+from myelin.store import chroma as chroma_module
+from myelin.store.chroma import ChromaStore
 from tests.store.peer_process import open_store, save_index_every
 
 _REPO = Path(__file__).parents[2]
@@ -154,7 +154,7 @@ class TestReloadingOnlyWhenNeeded:
     ) -> None:
         reloads: list[None] = []
         monkeypatch.setattr(
-            Hippocampus, "_release_client", lambda _self: reloads.append(None)
+            ChromaStore, "_release_client", lambda _self: reloads.append(None)
         )
         mine = open_store(data_dir)
 
@@ -189,7 +189,7 @@ class TestSeveralStoresInOneProcess:
     ) -> None:
         reloads: list[None] = []
         monkeypatch.setattr(
-            Hippocampus, "_release_client", lambda _self: reloads.append(None)
+            ChromaStore, "_release_client", lambda _self: reloads.append(None)
         )
         first = open_store(data_dir)
         second = open_store(data_dir)
@@ -235,7 +235,7 @@ class TestSeveralStoresInOneProcess:
             raise OSError("disk full")
 
         with monkeypatch.context() as patched:
-            patched.setattr(hippocampus_module, "migrate", fail)
+            patched.setattr(chroma_module, "migrate", fail)
             with pytest.raises(OSError, match="disk full"):
                 open_store(data_dir)
         mine = open_store(data_dir)
@@ -250,7 +250,7 @@ class TestTakingTurns:
         self, data_dir: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         mine = open_store(data_dir)
-        monkeypatch.setattr(hippocampus_module, "_TURN_WAIT_SECONDS", 0.2)
+        monkeypatch.setattr(chroma_module, "_TURN_WAIT_SECONDS", 0.2)
 
         with (
             DataDirLock(data_dir),
@@ -262,7 +262,7 @@ class TestTakingTurns:
 
     def test_an_operation_inside_another_takes_one_turn(self, data_dir: Path) -> None:
         mine = open_store(data_dir)
-        with mine._turn():
+        with mine._chroma.turn():
             assert mine.count() == 0
             assert mine.store(DEPLOY_KEY) is not None
         # ... and the turn was given back.

@@ -34,7 +34,7 @@ from tests.store.peer_process import open_store
 store = open_store(Path(sys.argv[1]))
 store.store("The office coffee machine is descaled on the first Friday of each month")
 store.store("The deploy key for the staging cluster is rotated every 30 days")
-print(store._client._server.hnsw_cache_size)
+print(store._chroma._client._server.hnsw_cache_size)
 """
 
 _SHARDS = 64  # of ChromaDB's cache (rust/cache/src/foyer.rs, default_shards)

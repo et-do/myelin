@@ -11,7 +11,7 @@ import pytest
 from chromadb.api.models.Collection import Collection
 
 from myelin.config import MyelinSettings
-from myelin.store import hippocampus as hippocampus_module
+from myelin.store import chroma as chroma_module
 from myelin.store.hippocampus import Hippocampus
 from tests.store.damaged_directory import damage
 from tests.store.peer_process import WordHashEmbedder, open_store
@@ -117,10 +117,10 @@ class TestADamagedDirectory:
         remove = shutil.rmtree
 
         def note_and_remove(path: Any, **kwargs: Any) -> None:
-            client_was_open.append(store._client is not None)
+            client_was_open.append(store._chroma._client is not None)
             remove(path, **kwargs)
 
-        monkeypatch.setattr(hippocampus_module.shutil, "rmtree", note_and_remove)
+        monkeypatch.setattr(chroma_module.shutil, "rmtree", note_and_remove)
 
         store.reindex()
 

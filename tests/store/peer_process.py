@@ -75,14 +75,14 @@ def save_index_every(data_dir: Path, records: int) -> None:
 def main() -> None:
     store = open_store(Path(sys.argv[1]))
     reloads = 0
-    release_client = store._release_client
+    release_client = store._chroma._release_client
 
     def count_reload() -> None:
         nonlocal reloads
         reloads += 1
         release_client()
 
-    store._release_client = count_reload  # type: ignore[method-assign]
+    store._chroma._release_client = count_reload  # type: ignore[method-assign]
 
     print("ready", flush=True)
     for line in sys.stdin:
