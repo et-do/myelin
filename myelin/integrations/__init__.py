@@ -5,8 +5,8 @@ Adding a new integration
 1. Create ``myelin/integrations/<name>.py`` with a class that subclasses
    :class:`Exporter` and/or :class:`Importer`.
 2. Register the class in :data:`EXPORTERS` / :data:`IMPORTERS` below.
-3. Add ``myelin <name>-export`` / ``myelin <name>-import`` subcommands in
-   ``myelin/cli.py``.
+3. Add ``myelin <name>-export`` / ``myelin <name>-import`` commands in a
+   module of ``myelin/cli/`` (see ``myelin/cli/command.py``).
 4. Add tests under ``tests/integrations/``.
 """
 

@@ -1,7 +1,7 @@
 """Graph UI server — builds the data payload and serves the HTML dashboard.
 
-Extracted from cli.py so that ``cmd_graph`` is a thin dispatch call and
-this module can be tested independently of argparse.
+``myelin graph`` (``cmd_graph`` in ``myelin/cli/operations.py``) only calls
+``serve_graph``, so this module can be tested without argparse.
 """
 
 from __future__ import annotations

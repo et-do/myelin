@@ -129,6 +129,12 @@ release-please builds the changelog from squash-commit **titles** only.
   operation. The MCP server, the CLI and the benchmarks call it; none of them
   opens a store or re-implements an operation. New behaviour goes in the
   engine and is tested there (`tests/test_engine.py`, `engine` fixture).
+- A command of the `myelin` program is a function in a module of
+  `myelin/cli/`, with its name and arguments in the decorator above it
+  (`cli/command.py`). It works on the engine it is handed and reads no
+  settings of its own. The modules import nothing heavy at module level
+  (`myelin.integrations` loads the ML stack). Every command has a test that
+  runs it through `main()`.
 - `Hippocampus` (`store/hippocampus.py`) stores, forgets and reads back;
   `ChromaStore` (`store/chroma.py`) owns ChromaDB; `RecallPipeline`
   (`recall/pipeline.py`) finds memories for a query. Recall is built on the
