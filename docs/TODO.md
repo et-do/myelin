@@ -5,8 +5,9 @@ What is in progress, what comes next, and the backlog. Finished work is not list
 ## Where things stand (8 Dec 2026)
 
 - **Released:** 0.8.0 (7 Dec 2026): `myelin reindex`; recall and store no longer fail with "Nothing found on disk" on Windows and macOS; a directory that 0.6.0 or older damaged is reported and not searched. `CHANGELOG.md` has the list.
-- **On `main`, not yet released:** nothing.
-- **Open branch:** `refactor/recall-pipeline` (the recall pipeline as a class of its own, `myelin/recall/pipeline.py`; this plan update).
+- **On `main`, not yet released:** the store as three classes (#137, #140, #141). No change in behaviour.
+- **Open branches, to merge in this order:** `fix/github-import-incremental`, then `refactor/cli-package` on top of it (the command line as a package, `myelin/cli/`; this plan update).
+- **Known bug, not fixed yet:** a vault written by `obsidian-export` does not come back as it went out, and importing it into the store it came from stores most memories a second time. Item 3 has the details; it is the next PR (`fix/obsidian-round-trip`).
 
 ## Next up, in order
 
@@ -25,7 +26,7 @@ One branch and one PR into `main` per item.
    - **Latency on a real directory.** The weekly latency job uses in-memory ChromaDB, which takes no turn and never reloads, and nothing compares its numbers with the week before. Add a case on a directory on disk and one for the first call after another process stored. The README's latency table is from the same April run.
    - **Size.** Nothing goes past 1,000 memories. Measure 10,000 and 50,000 once: store rate, recall latency, index reload, backup time, memory use.
    - **A directory that two real old-release processes damaged.** The tests put older index files back, which gives the quiet kind of damage (memories not found). The kind that makes ChromaDB crash was only produced by hand (see "A vector index damaged by 0.6.0 or older"); a test for it needs a fixture directory and a subprocess.
-   - Platforms and Python versions are under item 9. Coverage is 91% (6 Dec 2026), lowest in `cli.py` (72%) and `mcp.py` (76%).
+   - Platforms and Python versions are under item 9. Coverage is 95% (8 Dec 2026, local run), lowest in `mcp.py` (77%); the command line went from 73% to 95% when every command got a test.
 3. **A sweep before more features.** Read-only review first, findings listed here, then one PR per change. A `refactor:` must leave recall results identical (compare every result and score for the production scenario's queries before and after).
    - Layout and naming. Known so far:
      - `Neocortex` is the cross-encoder (`recall/reranker.py`, settings `neocortex_*`), while `store/neocortex.py` is the entity graph (`SemanticNetwork`): one name, two things.
@@ -36,14 +37,25 @@ One branch and one PR into `main` per item.
    - Structure, measured on 7 Dec 2026:
      - `Hippocampus` was one class of 1,441 lines and 39 methods doing five jobs. It is three classes now: `Hippocampus` (`store/hippocampus.py`: storing, forgetting, reading back; 545 lines, 24 methods), `ChromaStore` (`store/chroma.py`: the ChromaDB connection, the turns between processes, the damage check, reindex; 361 lines) and `RecallPipeline` (`recall/pipeline.py`; 770 lines, 12 methods). The pipeline was moved as it was: its longest methods (`_inject_gist_results` 167 lines, `_score_candidates` 103, `_recall_single` 98) are the next thing to split, and item 7 names its inline constants.
      - `store` and `recall` imported each other. Recall is built on the store now. What `store` still takes from `recall`: `memory_day` from `recall/time_cells.py` (in `records.py` and `migrations.py`; it belongs with the store or in a module of its own), and `Hippocampus` builds its `RecallPipeline` with an import inside its constructor, because `Hippocampus.recall` is the public way in. Moving that method's home is part of the naming question.
-     - 22 of 305 functions are longer than 60 lines: `obsidian.export` 304, `cli.main` 252 (every command's arguments), `_inject_gist_results` 167, `_store_impl` 134, `MemoryEngine.store` 130.
+     - The command line was one file of 1,022 lines whose `main` declared every command's arguments in 252 lines. It is a package now (`myelin/cli/`): a command is a function with its name and arguments in the decorator above it, and it takes the data directory from the engine it is handed instead of the global settings.
+     - 21 of 327 functions are longer than 60 lines: `obsidian.export` 304, `_inject_gist_results` 167, `_store_impl` 130, `MemoryEngine.store` 130, and in the command line `cmd_debug_recall` 103 and `cmd_stats` 101 (each prints a report line by line).
      - Tests and benchmarks reached the store's private attributes (`_collection`, `_client`, `_summaries`) in 42 places. Since `refactor/public-record-access` they use `load_embedded`, `update_metadata` and `dump`; what is left is in the store's own tests (11 places) and in `benchmarks/profile_recall.py`, which times the steps of a recall one by one through the store's internals.
      - ChromaDB's objects are typed `Any` in `hippocampus.py` and `chroma.py`, so mypy checks nothing in the code that broke most often.
      - Nothing stops growth: ruff has no size or complexity rule. (`SLF001`, private member access, is on for the package and the benchmarks since `refactor/public-record-access`.)
    - Proposed order for the structure, each its own `refactor:` PR with identical recall results:
-     1. `cli.py` as a package, each command's arguments beside its function.
-     2. A ratchet: ruff's `PLR0915` and `C901` set at today's worst values and lowered as functions are split.
-     3. The names (above) last, because they touch every file.
+     1. A ratchet: ruff's `PLR0915` and `C901` set at today's worst values and lowered as functions are split.
+     2. The names (above) last, because they touch every file.
+   - The commands that move memories in and out as files, found on 8 Dec 2026. No test ran `export`, `ingest`, `obsidian-export`, `obsidian-import` or `github-import` through the program; now every command has one (`tests/test_cli_transfer.py`), and writing them found two bugs. Each entry is its own PR:
+     - **`fix/obsidian-round-trip`, next.** Measured by exporting ten memories and importing the vault again:
+       - The importer keeps the "Context" block that the exporter adds below a memory with a project or scope, so the block becomes part of the memory's text. Imported into the store it came from, such a memory no longer counts as a duplicate and is stored a second time (8 of 10).
+       - Every memory comes back with the tags `- myelin`: the exporter writes the tags as a YAML list, the importer reads one line. The memory's own tags are lost.
+       - A memory whose own text has a line starting with `## Related` is cut off there, because the importer removes everything from the first such line and not only the links the exporter added at the end.
+       - A memory without a type comes back as type `general`, the name of the folder the exporter puts it in.
+     - `github-import --incremental` never skipped a commit: it asked git for full commit ids and recorded the first eight characters. Fixed on `fix/github-import-incremental`.
+     - The pattern that reads `key: value` lines of a file header exists three times (`cli/transfer.py`, `integrations/obsidian.py`, `integrations/ingest.py`) and runs past the end of the line: a key with nothing after the colon takes the next line as its value.
+     - `export-md` and `import-md` read and write their files inside the command, while the other formats have an adapter in `integrations/`. Four commands open the record of incremental runs (`sync.db`) themselves; by the layout rule the engine should own it.
+     - `import` counts a memory as imported only when it was stored, the other imports also when it replaced one. `export` and `import` open their JSON file without naming an encoding, which on Windows is not UTF-8.
+     - Importing `myelin.cli` takes more than a second before any command runs, most of it in pydantic (`config`, `models`) and in `myelin.recall`, which the engine imports. Not measured carefully yet.
    - The MCP surface: tool annotations (`readOnlyHint`, `destructiveHint`) and `isError` on rejections, both in the backlog below; `"reason": null` in every store result.
    - The README has about 800 lines. Decide what moves to `docs/`.
    - The backlog below has 43 unscheduled entries. Delete the ones nobody will build.

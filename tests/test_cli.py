@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -27,6 +30,39 @@ class TestVersionFlag:
         with patch("sys.argv", ["myelin", "--version"]), pytest.raises(SystemExit):
             main()
         assert capsys.readouterr().out.strip() == f"myelin-mcp {myelin.__version__}"
+
+
+class TestStartingTheProgram:
+    def test_it_runs_as_a_module(self, tmp_path: Path) -> None:
+        import myelin
+
+        result = subprocess.run(
+            [sys.executable, "-m", "myelin.cli", "--version"],
+            capture_output=True,
+            text=True,
+            check=False,
+            env={**os.environ, "MYELIN_DATA_DIR": str(tmp_path)},
+        )
+        assert result.stdout.strip() == f"myelin-mcp {myelin.__version__}"
+
+    def test_importing_it_loads_neither_chromadb_nor_a_model(
+        self, tmp_path: Path
+    ) -> None:
+        """`myelin --help` and `myelin status` do not wait for the ML stack."""
+        code = (
+            "import sys, myelin.cli; "
+            "heavy = {'torch', 'sentence_transformers', 'chromadb'}; "
+            "heavy &= set(sys.modules); "
+            "sys.exit(f'loaded at import: {sorted(heavy)}' if heavy else 0)"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            check=False,
+            env={**os.environ, "MYELIN_DATA_DIR": str(tmp_path)},
+        )
+        assert result.returncode == 0, result.stderr[-500:]
 
 
 class TestCmdStatus:

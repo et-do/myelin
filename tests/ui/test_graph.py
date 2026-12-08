@@ -117,7 +117,7 @@ class TestCmdGraph:
         import socket
         import time
 
-        import myelin.cli as cli_mod
+        from myelin.cli.operations import cmd_graph
 
         # Stored but never consolidated: the page must not depend on someone
         # having run consolidation first.
@@ -130,7 +130,7 @@ class TestCmdGraph:
         args = argparse.Namespace(port=port, min_weight=0.0, limit=300, no_open=True)
 
         # Daemon thread: the server runs until the test process exits.
-        t = threading.Thread(target=cli_mod.cmd_graph, args=(args, engine), daemon=True)
+        t = threading.Thread(target=cmd_graph, args=(args, engine), daemon=True)
         t.start()
         # Wait for the port, not a fixed time: under a loaded test run the
         # server thread can take several seconds to import and bind.

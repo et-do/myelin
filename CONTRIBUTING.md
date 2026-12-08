@@ -311,7 +311,14 @@ myelin/               # Core library
     graph.html        # 3-tab SPA (Graph | Overview | Memories)
   engine.py           # MemoryEngine: owns every store; all operations live here
   mcp.py              # MCP server: exposes the engine as tools
-  cli.py              # CLI: runs engine operations from the terminal
+  cli/                # The `myelin` program: runs engine operations from the terminal
+    command.py        # How a command and its arguments are declared
+    operations.py     # status, decay, serve, consolidate, scan, backup, reindex, graph
+    stats.py          # stats
+    transfer.py       # export, import, export-md, import-md, ingest
+    debug_recall.py   # debug-recall
+    obsidian.py       # obsidian-export, obsidian-import
+    github.py         # github-import
   background.py       # Periodic decay timer
   config.py           # Configuration (pydantic-settings)
   models.py           # Pydantic data models

@@ -1,4 +1,4 @@
-"""Tests for the `myelin stats` CLI command (cmd_stats in myelin.cli)."""
+"""Tests for the `myelin stats` CLI command (cmd_stats in myelin.cli.stats)."""
 
 from __future__ import annotations
 
