@@ -100,8 +100,8 @@ release-please builds the changelog from squash-commit **titles** only.
   `ChromaStore` (`myelin/store/chroma.py`) owns the client and the two
   collections. Every code path that touches the collections runs inside its
   `turn()`, with `changes_vectors=True` when it adds, replaces or removes
-  vectors and `searches=True` when it queries the index; nothing outside
-  the store touches them. Both kinds are refused on an index an
+  vectors and `searches=True` when it queries the index; nothing but the
+  store and the recall pipeline touches them. Both kinds are refused on an index an
   older release damaged, on which ChromaDB can crash. One store per data
   directory per process.
 - Agent namespaces: `agent_id=None` at the `Hippocampus` level means "all"
@@ -129,6 +129,10 @@ release-please builds the changelog from squash-commit **titles** only.
   operation. The MCP server, the CLI and the benchmarks call it; none of them
   opens a store or re-implements an operation. New behaviour goes in the
   engine and is tested there (`tests/test_engine.py`, `engine` fixture).
+- `Hippocampus` (`store/hippocampus.py`) stores, forgets and reads back;
+  `ChromaStore` (`store/chroma.py`) owns ChromaDB; `RecallPipeline`
+  (`recall/pipeline.py`) finds memories for a query. Recall is built on the
+  store: nothing in `store/` imports the pipeline at module level.
 - Nothing outside `myelin/store/` reaches into the store's collections or
   other private attributes (ruff's `SLF001`; tests are exempt, but only the
   store's own tests use that). Bulk loads go through `load_embedded`, raw

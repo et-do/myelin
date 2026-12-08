@@ -62,7 +62,7 @@ def test_stored_layout_matches_schema_version(hippocampus: Hippocampus) -> None:
         ),
     )
     assert memory is not None
-    stored = hippocampus._collection.get(ids=[memory.id])["metadatas"][0]
+    stored = hippocampus._chroma.memories.get(ids=[memory.id])["metadatas"][0]
     assert set(stored) == _LAYOUTS[SCHEMA_VERSION]
     assert hippocampus.schema_version == SCHEMA_VERSION
 
@@ -142,7 +142,7 @@ def test_migrate_dates_untagged_memories_from_created_at(
 def test_untagged_memory_is_dated_at_store_time(hippocampus: Hippocampus) -> None:
     memory = hippocampus.store("The staging cluster was resized to six nodes")
     assert memory is not None
-    stored = hippocampus._collection.get(ids=[memory.id])["metadatas"][0]
+    stored = hippocampus._chroma.memories.get(ids=[memory.id])["metadatas"][0]
     assert stored["session_date"] == datetime.now().toordinal()  # local day
 
 
@@ -213,19 +213,19 @@ def test_existing_data_dir_is_migrated_on_open(tmp_settings: MyelinSettings) -> 
     memory = old.store("The deploy pipeline promotes builds with ArgoCD")
     assert memory is not None
     # Rewind to the pre-versioning layout: no marker, no schema version.
-    legacy_meta = old._collection.get(ids=[memory.id])["metadatas"][0]
+    legacy_meta = old._chroma.memories.get(ids=[memory.id])["metadatas"][0]
     del legacy_meta["agent_id"]
-    old._collection.delete(ids=[memory.id])
-    old._collection.add(
+    old._chroma.memories.delete(ids=[memory.id])
+    old._chroma.memories.add(
         ids=[memory.id],
-        embeddings=[old._embedder.encode(memory.content).tolist()],
+        embeddings=[old.embedder.encode(memory.content).tolist()],
         documents=[memory.content],
         metadatas=[legacy_meta],
     )
-    old._collection.modify(metadata={"embedding_model": "all-MiniLM-L6-v2"})
+    old._chroma.memories.modify(metadata={"embedding_model": "all-MiniLM-L6-v2"})
     assert old.schema_version == 1
 
-    upgraded = Hippocampus(cfg=tmp_settings, embedder=old._embedder)
+    upgraded = Hippocampus(cfg=tmp_settings, embedder=old.embedder)
 
     assert upgraded.schema_version == SCHEMA_VERSION
     assert upgraded.get_all_metadata()[0]["agent_id"] == ""

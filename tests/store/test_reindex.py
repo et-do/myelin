@@ -153,7 +153,7 @@ class TestAnotherEmbeddingModel:
         ].memory.content == (COFFEE)
         stored = other.dump(vectors=True)["memories"]
         assert {len(record["vector"]) for record in stored} == {96}
-        assert other._collection.metadata["embedding_model"] == "another-model"
+        assert other._chroma.memories.metadata["embedding_model"] == "another-model"
 
 
 class TestInterrupted:

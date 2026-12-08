@@ -6,7 +6,7 @@ What is in progress, what comes next, and the backlog. Finished work is not list
 
 - **Released:** 0.8.0 (7 Dec 2026): `myelin reindex`; recall and store no longer fail with "Nothing found on disk" on Windows and macOS; a directory that 0.6.0 or older damaged is reported and not searched. `CHANGELOG.md` has the list.
 - **On `main`, not yet released:** nothing.
-- **Open branch:** `refactor/chroma-store` (the ChromaDB side of the store as a class of its own, `myelin/store/chroma.py`; this plan update).
+- **Open branch:** `refactor/recall-pipeline` (the recall pipeline as a class of its own, `myelin/recall/pipeline.py`; this plan update).
 
 ## Next up, in order
 
@@ -34,17 +34,16 @@ One branch and one PR into `main` per item.
      - The package sits at the repository root. Decide between that and a `src/` layout once, and write down why.
      - The brain-region names are the product's vocabulary. Decide whether every module keeps one or whether helpers get plain names; `docs/architecture.md` should carry the mapping either way.
    - Structure, measured on 7 Dec 2026:
-     - `Hippocampus` was one class of 1,441 lines and 39 methods doing five jobs. The ChromaDB connection, the turns between processes, the damage check and reindex are `ChromaStore` (`store/chroma.py`, 361 lines) since `refactor/chroma-store`. Left in `Hippocampus` (1,262 lines, 36 methods): the recall pipeline (730 lines), storing (about 290 with the bulk load), forgetting and plain reads.
-     - `store` and `recall` import each other (five import lines one way, one the other).
+     - `Hippocampus` was one class of 1,441 lines and 39 methods doing five jobs. It is three classes now: `Hippocampus` (`store/hippocampus.py`: storing, forgetting, reading back; 545 lines, 24 methods), `ChromaStore` (`store/chroma.py`: the ChromaDB connection, the turns between processes, the damage check, reindex; 361 lines) and `RecallPipeline` (`recall/pipeline.py`; 770 lines, 12 methods). The pipeline was moved as it was: its longest methods (`_inject_gist_results` 167 lines, `_score_candidates` 103, `_recall_single` 98) are the next thing to split, and item 7 names its inline constants.
+     - `store` and `recall` imported each other. Recall is built on the store now. What `store` still takes from `recall`: `memory_day` from `recall/time_cells.py` (in `records.py` and `migrations.py`; it belongs with the store or in a module of its own), and `Hippocampus` builds its `RecallPipeline` with an import inside its constructor, because `Hippocampus.recall` is the public way in. Moving that method's home is part of the naming question.
      - 22 of 305 functions are longer than 60 lines: `obsidian.export` 304, `cli.main` 252 (every command's arguments), `_inject_gist_results` 167, `_store_impl` 134, `MemoryEngine.store` 130.
-     - Tests and benchmarks reached the store's private attributes (`_collection`, `_client`, `_summaries`) in 42 places. Since `refactor/public-record-access` they use `load_embedded`, `update_metadata` and `dump`; what is left is in the store's own tests (11 places) and in `benchmarks/profile_recall.py`, which times the steps of a recall one by one and has to be rewritten or deleted when the pipeline moves.
+     - Tests and benchmarks reached the store's private attributes (`_collection`, `_client`, `_summaries`) in 42 places. Since `refactor/public-record-access` they use `load_embedded`, `update_metadata` and `dump`; what is left is in the store's own tests (11 places) and in `benchmarks/profile_recall.py`, which times the steps of a recall one by one through the store's internals.
      - ChromaDB's objects are typed `Any` in `hippocampus.py` and `chroma.py`, so mypy checks nothing in the code that broke most often.
      - Nothing stops growth: ruff has no size or complexity rule. (`SLF001`, private member access, is on for the package and the benchmarks since `refactor/public-record-access`.)
    - Proposed order for the structure, each its own `refactor:` PR with identical recall results:
-     1. The recall pipeline to `recall/`, as a class that is given the `ChromaStore`, the embedder and the reranker. `store` then no longer imports `recall`, and `Hippocampus` is about 450 lines of storing, forgetting and reading. `Hippocampus._collection` and `._summaries` are properties over the `ChromaStore` until then, so the pipeline's code did not have to change in the step before.
-     2. `cli.py` as a package, each command's arguments beside its function.
-     3. A ratchet: ruff's `PLR0915` and `C901` set at today's worst values and lowered as functions are split.
-     4. The names (above) last, because they touch every file.
+     1. `cli.py` as a package, each command's arguments beside its function.
+     2. A ratchet: ruff's `PLR0915` and `C901` set at today's worst values and lowered as functions are split.
+     3. The names (above) last, because they touch every file.
    - The MCP surface: tool annotations (`readOnlyHint`, `destructiveHint`) and `isError` on rejections, both in the backlog below; `"reason": null` in every store result.
    - The README has about 800 lines. Decide what moves to `docs/`.
    - The backlog below has 43 unscheduled entries. Delete the ones nobody will build.
