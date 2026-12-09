@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -159,17 +158,7 @@ def cmd_export_md(args: argparse.Namespace, engine: MemoryEngine) -> None:
 )
 def cmd_import_md(args: argparse.Namespace, engine: MemoryEngine) -> None:
     """Import memories from a directory of Markdown files with YAML frontmatter."""
-    fm_re = re.compile(r"^---\r?\n(.*?)\r?\n---\r?\n?", re.DOTALL)
-    kv_re = re.compile(r"^(\w+)\s*:\s*(.+)$", re.MULTILINE)
-    meta_fields = {
-        "project",
-        "scope",
-        "language",
-        "memory_type",
-        "source",
-        "tags",
-        "agent_id",
-    }
+    from ..integrations import frontmatter
 
     md_dir = args.input_dir
     md_path = Path(md_dir)
@@ -200,17 +189,8 @@ def cmd_import_md(args: argparse.Namespace, engine: MemoryEngine) -> None:
         with open(path, encoding="utf-8", errors="replace") as f:
             text = f.read()
 
-        meta: dict[str, str] = {}
-        body = text
-        m = fm_re.match(text)
-        if m:
-            for kv in kv_re.finditer(m.group(1)):
-                key = kv.group(1).strip().lower()
-                val = kv.group(2).strip()
-                if key in meta_fields:
-                    meta[key] = val
-            body = text[m.end() :].strip()
-
+        meta, body = frontmatter.read(text)
+        body = body.strip()
         if not body:
             skipped += 1
             continue

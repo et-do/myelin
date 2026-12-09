@@ -550,7 +550,7 @@ myelin ingest ./data/ --source wiki --no-recursive  # Top-level only
 ```
 
 Supported formats:
-- **`.txt` / `.md`** — file body becomes one memory; YAML frontmatter between `---` delimiters is parsed for `project`, `scope`, `tags`, `memory_type`, `language`, `source` fields
+- **`.txt` / `.md`** — file body becomes one memory; YAML frontmatter between `---` delimiters is parsed for `project`, `scope`, `tags`, `memory_type`, `language`, `source` fields (`tags` may be `a, b`, `[a, b]` or a list with one `- item` per line, as Obsidian writes it)
 - **`.json`** — list of objects in the same shape as `myelin export`; each must have a `"content"` key
 
 The `export-md` / `import-md` commands round-trip memories as individual Markdown files with YAML frontmatter — useful for version-controlling memories in a git repo or editing them manually:

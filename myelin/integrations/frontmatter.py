@@ -15,16 +15,16 @@ from __future__ import annotations
 import re
 
 _BLOCK_RE = re.compile(r"\A---\n(.*?)\n---\n?", re.DOTALL)
-# The value ends with its line: a key with nothing after the colon is empty.
+# The value ends with its line: a key with nothing after the colon has none.
 _FIELD_RE = re.compile(r"^(\w+)[ \t]*:[ \t]*(.*)$")
 _ITEM_RE = re.compile(r"^[ \t]*-[ \t]+(.*)$")
 
 
 def read(text: str) -> tuple[dict[str, str], str]:
-    """Return the header fields of *text*, keys in lower case, and its body.
+    """Return the header fields of *text* that have a value, and its body.
 
-    Without a header the fields are empty and the body is the whole text.
-    Line ends are those of Unix either way.
+    Keys are in lower case.  Without a header there are no fields and the
+    body is the whole text.  Line ends are those of Unix either way.
     """
     text = text.replace("\r\n", "\n")
     block = _BLOCK_RE.match(text)
@@ -41,7 +41,7 @@ def read(text: str) -> tuple[dict[str, str], str]:
         item = _ITEM_RE.match(line)
         if item and key:
             fields[key] = ",".join(filter(None, [fields[key], _plain(item.group(1))]))
-    return fields, text[block.end() :]
+    return {key: value for key, value in fields.items() if value}, text[block.end() :]
 
 
 def _value(written: str) -> str:

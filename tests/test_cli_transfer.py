@@ -167,6 +167,47 @@ class TestIncrementalMarkdown:
         assert projects == {DEPLOY: "ops", BACKUPS: None, ONCALL: None}
 
 
+class TestTheHeaderOfAMarkdownFile:
+    """import-md reads what a file says about its memory between the two
+    ``---`` lines, also when the file was written by hand or by Obsidian."""
+
+    def _imported(self, tmp_path: Path, cfg: MyelinSettings, text: str) -> dict:  # type: ignore[type-arg]
+        folder = tmp_path / "md"
+        folder.mkdir()
+        (folder / "note.md").write_text(text)
+        run("import-md", str(folder))
+        (memory,) = stored_in(cfg)
+        return memory
+
+    def test_a_key_left_empty_does_not_take_the_next_line(
+        self, tmp_settings: MyelinSettings, tmp_path: Path
+    ) -> None:
+        """ "project:" with nothing after it used to become "scope: release"."""
+        memory = self._imported(
+            tmp_path, tmp_settings, f"---\nproject:\nscope: release\n---\n\n{DEPLOY}"
+        )
+        assert not memory.get("project")
+        assert memory["scope"] == "release"
+
+    def test_a_list_of_tags_is_read_whole(
+        self, tmp_settings: MyelinSettings, tmp_path: Path
+    ) -> None:
+        memory = self._imported(
+            tmp_path,
+            tmp_settings,
+            f"---\ntags:\n  - deploy\n  - release-day\n---\n\n{DEPLOY}",
+        )
+        assert memory["tags"] == "deploy,release-day"
+
+    def test_quotes_around_a_value_are_not_part_of_it(
+        self, tmp_settings: MyelinSettings, tmp_path: Path
+    ) -> None:
+        memory = self._imported(
+            tmp_path, tmp_settings, f'---\nproject: "ops team"\n---\n\n{DEPLOY}'
+        )
+        assert memory["project"] == "ops team"
+
+
 class TestIngest:
     @pytest.fixture()
     def notes(self, tmp_path: Path) -> Path:

@@ -9,7 +9,6 @@ from unittest.mock import MagicMock
 
 from myelin.integrations.ingest import (
     IngestResult,
-    _parse_frontmatter,
     ingest_directory,
     ingest_file,
 )
@@ -55,32 +54,19 @@ class TestIngestResult:
 # ---------------------------------------------------------------------------
 
 
-class TestParseFrontmatter:
-    def test_no_frontmatter(self) -> None:
-        meta, body = _parse_frontmatter("Hello world")
-        assert meta == {}
-        assert body == "Hello world"
+class TestTheHeaderOfANote:
+    """What a note says about its memory between the two ``---`` lines.
 
-    def test_basic_frontmatter(self) -> None:
-        text = textwrap.dedent("""\
-            ---
-            project: myproject
-            scope: auth
-            ---
-            Body content here.
-        """)
-        meta, body = _parse_frontmatter(text)
-        assert meta["project"] == "myproject"
-        assert meta["scope"] == "auth"
-        assert "Body content here." in body
+    Reading the header itself is tested in ``test_frontmatter.py``."""
 
-    def test_unknown_keys_ignored(self) -> None:
-        text = "---\nfoo: bar\nproject: p\n---\nbody"
-        meta, _ = _parse_frontmatter(text)
-        assert "foo" not in meta
-        assert meta["project"] == "p"
+    def _stored_with(self, tmp_path: Path, text: str, **defaults: str) -> dict:  # type: ignore[type-arg]
+        f = tmp_path / "note.md"
+        f.write_text(text)
+        store = _make_store_fn()
+        ingest_file(f, store_fn=store, **defaults)
+        return {"content": store.call_args[0][0], **store.call_args[1]}
 
-    def test_all_metadata_keys(self) -> None:
+    def test_every_field_reaches_the_store(self, tmp_path: Path) -> None:
         text = textwrap.dedent("""\
             ---
             project: proj
@@ -89,24 +75,51 @@ class TestParseFrontmatter:
             memory_type: semantic
             source: test
             tags: a,b,c
+            foo: bar
             ---
-            body
+            The body of the note.
         """)
-        meta, _ = _parse_frontmatter(text)
-        assert meta == {
+        assert self._stored_with(tmp_path, text) == {
+            "content": "The body of the note.",
             "project": "proj",
             "scope": "scp",
             "language": "python",
             "memory_type": "semantic",
             "source": "test",
             "tags": "a,b,c",
+            "agent_id": "",
         }
 
-    def test_empty_body_after_frontmatter(self) -> None:
-        text = "---\nproject: p\n---\n"
-        meta, body = _parse_frontmatter(text)
-        assert meta["project"] == "p"
-        assert body == ""
+    def test_a_key_left_empty_does_not_take_the_next_line(self, tmp_path: Path) -> None:
+        """ "project:" with nothing after it used to become "scope: api"."""
+        stored = self._stored_with(
+            tmp_path,
+            "---\nproject:\nscope: api\n---\nThe body of the note.",
+            default_project="docs",
+        )
+        assert stored["project"] == "docs"
+        assert stored["scope"] == "api"
+
+    def test_a_list_of_tags_is_read_whole(self, tmp_path: Path) -> None:
+        """As Obsidian writes them.  It used to come out as "- bug"."""
+        stored = self._stored_with(
+            tmp_path, "---\ntags:\n  - bug\n  - login\n---\nThe body of the note."
+        )
+        assert stored["tags"] == "bug,login"
+
+    def test_a_list_of_tags_on_one_line(self, tmp_path: Path) -> None:
+        stored = self._stored_with(
+            tmp_path, "---\ntags: [bug, login]\n---\nThe body of the note."
+        )
+        assert stored["tags"] == "bug,login"
+
+    def test_a_note_written_on_windows(self, tmp_path: Path) -> None:
+        f = tmp_path / "note.md"
+        f.write_bytes(b"---\r\nproject: proj\r\n---\r\nLine one\r\nLine two\r\n")
+        store = _make_store_fn()
+        ingest_file(f, store_fn=store)
+        assert store.call_args[0][0] == "Line one\nLine two"
+        assert store.call_args[1]["project"] == "proj"
 
 
 # ---------------------------------------------------------------------------
