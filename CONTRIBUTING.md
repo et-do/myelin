@@ -306,6 +306,7 @@ myelin/               # Core library
   integrations/       # File-format importers / exporters
     ingest.py         # Bulk-load .txt/.md/.json files into memory
     obsidian.py       # Obsidian vault import/export
+    frontmatter.py    # Reads the key: value header of a Markdown note
   ui/                 # Browser-based admin dashboard
     serve.py          # Graph data builder + HTTP server
     graph.html        # 3-tab SPA (Graph | Overview | Memories)

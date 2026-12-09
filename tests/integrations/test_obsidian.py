@@ -233,3 +233,115 @@ class TestObsidianImporter:
         content, meta = pairs[0]
         assert "Redis" in content
         assert meta["source"] == "obsidian-import"
+
+
+class TestAVaultComesBackAsItWentOut:
+    """What obsidian-export writes around a memory is not part of the memory."""
+
+    DEPLOY: dict[str, Any] = {  # noqa: RUF012
+        "id": "aaaaaaaa11111111",
+        "content": "Deploys go out on Tuesdays once the JWT smoke test has passed",
+        "memory_type": "procedural",
+        "project": "ops",
+        "scope": "release",
+        "tags": "deploy,release-day",
+        "source": "copilot",
+    }
+
+    def _round_trip(
+        self, tmp_path: Path, *memories: dict[str, Any]
+    ) -> list[tuple[str, dict[str, str]]]:
+        ObsidianExporter().export(list(memories), tmp_path)
+        return ObsidianImporter().import_(tmp_path)
+
+    def test_the_text_is_the_text_that_was_stored(self, tmp_path: Path) -> None:
+        """Neither the context block nor the links below it belong to it."""
+        note = self._round_trip(tmp_path, self.DEPLOY)
+        written = next((tmp_path / "Memories").rglob("*.md")).read_text()
+        assert "[!info] Context" in written and "## Related" in written
+
+        assert [content for content, _ in note] == [self.DEPLOY["content"]]
+
+    def test_every_memory_of_the_shared_fixture_keeps_its_text(
+        self, tmp_path: Path
+    ) -> None:
+        pairs = self._round_trip(tmp_path, *_MEMORIES)
+        assert sorted(content for content, _ in pairs) == sorted(
+            m["content"] for m in _MEMORIES
+        )
+
+    def test_its_own_tags_come_back_and_the_vaults_do_not(self, tmp_path: Path) -> None:
+        ((_, meta),) = self._round_trip(tmp_path, self.DEPLOY)
+        assert meta["tags"] == "deploy,release-day"
+
+    def test_a_memory_without_tags_comes_back_without_any(self, tmp_path: Path) -> None:
+        ((_, meta),) = self._round_trip(tmp_path, {**self.DEPLOY, "tags": ""})
+        assert "tags" not in meta
+
+    def test_the_other_fields_come_back(self, tmp_path: Path) -> None:
+        ((_, meta),) = self._round_trip(tmp_path, self.DEPLOY)
+        assert meta == {
+            "project": "ops",
+            "scope": "release",
+            "memory_type": "procedural",
+            "source": "copilot",
+            "tags": "deploy,release-day",
+        }
+
+    def test_a_memory_without_a_type_comes_back_without_one(
+        self, tmp_path: Path
+    ) -> None:
+        """ "general" is the folder the exporter puts it in, not a type."""
+        untyped = {"id": "cccccccc33333333", "content": "The office closes at six"}
+        ((content, meta),) = self._round_trip(tmp_path, untyped)
+        assert content == "The office closes at six"
+        assert meta == {"source": "obsidian-import"}
+
+    def test_text_with_a_related_heading_of_its_own_is_kept_whole(
+        self, tmp_path: Path
+    ) -> None:
+        text = (
+            "Notes from the design review\n\n"
+            "## Related work\n\n"
+            "The JWT helper already signs requests, see [[auth]] for the rest."
+        )
+        memory = {**self.DEPLOY, "content": text}
+        ((content, _),) = self._round_trip(tmp_path, memory)
+        assert content == text
+
+    def test_a_quotation_in_the_text_is_kept(self, tmp_path: Path) -> None:
+        text = "Ana said:\n\n> [!info] Context\n> ship it on Friday"
+        ((content, _),) = self._round_trip(tmp_path, {**self.DEPLOY, "content": text})
+        assert content == text
+
+    def test_what_was_added_to_a_note_in_obsidian_is_kept(self, tmp_path: Path) -> None:
+        ObsidianExporter().export([self.DEPLOY], tmp_path)
+        note = next((tmp_path / "Memories").rglob("*.md"))
+        note.write_text(note.read_text() + "\nRolled back twice in November.\n")
+
+        ((content, _),) = ObsidianImporter().import_(tmp_path)
+        assert content == (
+            self.DEPLOY["content"] + "\n\nRolled back twice in November."
+        )
+
+    def test_a_context_block_that_an_older_import_left_in_the_text_goes_too(
+        self, tmp_path: Path
+    ) -> None:
+        """Releases up to 0.8.0 imported the block as part of the memory, so
+        a store may hold such copies.  Exported again, they come back clean."""
+        left_over = self.DEPLOY["content"] + (
+            "\n\n> [!info] Context\n> **Project:** ops  \n> **Scope:** release"
+        )
+        ((content, _),) = self._round_trip(
+            tmp_path, {**self.DEPLOY, "content": left_over}
+        )
+        assert content == self.DEPLOY["content"]
+
+    def test_a_note_written_on_windows_is_read_the_same(self, tmp_path: Path) -> None:
+        ObsidianExporter().export([self.DEPLOY], tmp_path)
+        note = next((tmp_path / "Memories").rglob("*.md"))
+        note.write_bytes(note.read_text().replace("\n", "\r\n").encode())
+
+        ((content, meta),) = ObsidianImporter().import_(tmp_path)
+        assert content == self.DEPLOY["content"]
+        assert meta["tags"] == "deploy,release-day"

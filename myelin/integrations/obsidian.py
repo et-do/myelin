@@ -20,9 +20,12 @@ wikilinks are what drive Obsidian's graph-view clustering.
 
 Import layout
 -------------
-The importer scans ``vault/Memories/**/*.md`` (any depth), parses YAML
-frontmatter, strips the ``## Related`` section, and returns
-``(content, metadata)`` pairs ready for ``MemoryEngine.store``.
+The importer scans ``vault/Memories/**/*.md`` (any depth) and returns
+``(content, metadata)`` pairs ready for ``MemoryEngine.store``.  A note the
+exporter wrote comes back as the memory it was written from: the context
+block and the ``## Related`` links below the text, the tags that place the
+note in the vault and the ``general`` folder name are the exporter's, and
+are left out.
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from ..store.consolidation import extract_entities
+from . import frontmatter
 from .base import Exporter, Importer
 
 # ---------------------------------------------------------------------------
@@ -389,17 +393,26 @@ class ObsidianExporter(Exporter):
 # Importer
 # ---------------------------------------------------------------------------
 
-_FM_RE = re.compile(r"^---\r?\n(.*?)\r?\n---\r?\n?", re.DOTALL)
-_KV_RE = re.compile(r"^(\w+)\s*:\s*(.+)$", re.MULTILINE)
-_META_FIELDS = {"project", "scope", "language", "memory_type", "source", "tags"}
+_META_FIELDS = ("project", "scope", "language", "memory_type", "source")
+
+# What the exporter writes below a memory's text.  Only these exact shapes
+# are taken out: a memory may have a "## Related work" heading or a quotation
+# of its own, and a note may have been added to in Obsidian.
+_CONTEXT_RE = re.compile(
+    r"\n*^> \[!info\] Context\n(?:> \*\*(?:Project|Scope|Tags):\*\* .*\n?)+\n*",
+    re.MULTILINE,
+)
+_LINKS_RE = re.compile(
+    r"\n*^## Related\n+(?:\[\[[^\]\n]+\]\] ?)+[ \t]*$\n*", re.MULTILINE
+)
 
 
 class ObsidianImporter(Importer):
     """Import myelin memories from an Obsidian vault directory.
 
-    Scans ``vault/Memories/**/*.md``, parses YAML frontmatter produced by
-    :class:`ObsidianExporter`, strips the ``## Related`` entity-link section,
-    and returns ``(content, metadata)`` pairs.
+    Scans ``vault/Memories/**/*.md`` and returns ``(content, metadata)``
+    pairs.  What :class:`ObsidianExporter` wrote around a memory (the context
+    block, the entity links, the vault's own tags) is not part of the pair.
 
     Notes written by hand (not by the exporter) are also supported as long as
     they reside under ``vault/Memories/`` and optionally carry frontmatter
@@ -440,29 +453,33 @@ class ObsidianImporter(Importer):
             if only_files is not None and md_file not in only_files:
                 continue  # incremental: skip unchanged files
             text = md_file.read_text(encoding="utf-8", errors="replace")
-            meta: dict[str, str] = {}
-            body = text
-
-            m = _FM_RE.match(text)
-            if m:
-                for kv in _KV_RE.finditer(m.group(1)):
-                    key = kv.group(1).strip().lower()
-                    val = kv.group(2).strip().strip("\"'")
-                    if key in _META_FIELDS:
-                        meta[key] = val
-                body = text[m.end() :].strip()
-
-            # Strip the ## Related section — entity wikilinks aren't content
-            related_idx = body.find("\n## Related")
-            if related_idx != -1:
-                body = body[:related_idx].strip()
-
+            fields, body = frontmatter.read(text)
+            body = _LINKS_RE.sub("\n\n", body)
+            body = _CONTEXT_RE.sub("\n\n", body).strip()
             if not body:
                 continue
 
-            if "source" not in meta:
-                meta["source"] = default_source
+            # "general" is the folder of the memories without a type.
+            if fields.get("memory_type") == "general":
+                del fields["memory_type"]
+            meta = {key: fields[key] for key in _META_FIELDS if fields.get(key)}
+            tags = _own_tags(fields)
+            if tags:
+                meta["tags"] = tags
+            meta.setdefault("source", default_source)
 
             results.append((body, meta))
 
         return results
+
+
+def _own_tags(fields: dict[str, str]) -> str:
+    """The tags of the memory, without those that place its note in the vault."""
+    of_the_vault = {
+        "myelin",
+        f"type/{fields.get('memory_type') or 'general'}",
+        f"project/{fields.get('project', '')}",
+        f"scope/{fields.get('scope', '')}",
+    }
+    tags = (tag.strip() for tag in fields.get("tags", "").split(","))
+    return ",".join(tag for tag in tags if tag and tag not in of_the_vault)
