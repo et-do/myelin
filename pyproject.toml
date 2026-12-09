@@ -74,9 +74,9 @@ select = ["E", "F", "I", "N", "UP", "RUF", "SLF001", "C901", "PLR0915"]
 
 # The limits are the worst values of 9 Dec 2026, not a goal: ruff's own
 # defaults are 10 and 50.  They only go down.  When the function that sets one
-# is split, lower it to the next worst; two functions far beyond them carry a
-# `noqa` until they are split.  tests/test_code_size.py does the same for the
-# length of a module.
+# is split, lower it to the next worst; one function far beyond them (the
+# regression gate's `main`) carries a `noqa` until it is split.
+# tests/test_code_size.py does the same for the length of a module.
 [tool.ruff.lint.mccabe]
 max-complexity = 18  # Hippocampus._store_impl
 

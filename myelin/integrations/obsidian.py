@@ -32,6 +32,7 @@ are left out.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -76,17 +77,241 @@ def _yaml_str(value: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+Memory = dict[str, Any]
+# Where the note of each memory is, and its title: id -> (link, title).
+NoteRefs = dict[str, tuple[str, str]]
+
+
+def _grouped(
+    memories: list[Memory], field: str, missing: str = ""
+) -> dict[str, list[Memory]]:
+    """*memories* by the value of *field*, in the order they came.
+
+    A memory without the field goes under *missing*; with nothing given for
+    that, it is left out.
+    """
+    groups: dict[str, list[Memory]] = {}
+    for m in memories:
+        value = str(m.get(field) or missing)
+        if value:
+            groups.setdefault(value, []).append(m)
+    return groups
+
+
+def _links(
+    memories: list[Memory],
+    note_refs: NoteRefs,
+    mark: Callable[[Memory], str] = lambda m: "",
+) -> list[str]:
+    """One list item per memory that has a note, linking to the note."""
+    lines = []
+    for m in memories:
+        ref = note_refs.get(str(m.get("id", "")))
+        if ref:
+            rel_link, title = ref
+            lines.append(f"- [[{rel_link}|{title[:60]}]]" + mark(m))
+    return lines
+
+
+def _type_mark(m: Memory) -> str:
+    mt = str(m.get("memory_type") or "")
+    return f" `{mt}`" if mt else ""
+
+
+def _scope_mark(m: Memory) -> str:
+    sc = str(m.get("scope") or "")
+    return f" _{sc}_" if sc else ""
+
+
+def _note(m: Memory, mtype: str, title: str, include_entity_links: bool) -> str:
+    """The note of one memory: its header, its text, and what leads from it."""
+    content = str(m.get("content", ""))
+    project = str(m.get("project") or "")
+    scope = str(m.get("scope") or "")
+    raw_tags = str(m.get("tags") or "")
+
+    body_parts = [content]
+
+    # Context callout (project + scope header)
+    if project or scope:
+        ctx_parts = []
+        if project:
+            ctx_parts.append(f"**Project:** {project}")
+        if scope:
+            ctx_parts.append(f"**Scope:** {scope}")
+        if raw_tags:
+            ctx_parts.append(f"**Tags:** {raw_tags}")
+        body_parts.append("\n> [!info] Context\n> " + "  \n> ".join(ctx_parts))
+
+    if include_entity_links:
+        entities = extract_entities(content)
+        if entities:
+            body_parts.append("\n## Related\n")
+            body_parts.append(" ".join(f"[[{e}]]" for e in sorted(set(entities))))
+
+    header = _note_header(m, mtype, title)
+    return "\n".join(header) + "\n\n" + "\n".join(body_parts) + "\n"
+
+
+def _note_header(m: Memory, mtype: str, title: str) -> list[str]:
+    """The YAML frontmatter of a memory's note, line by line."""
+    project = str(m.get("project") or "")
+    scope = str(m.get("scope") or "")
+    source = str(m.get("source") or "")
+    agent_id = str(m.get("agent_id") or "")
+    created_at = str(m.get("created_at") or "")
+    last_accessed = str(m.get("last_accessed") or "")
+    access_count = m.get("access_count", 0)
+
+    tags = ["myelin", f"type/{mtype}"]
+    if project:
+        tags.append(f"project/{project}")
+    if scope:
+        tags.append(f"scope/{scope}")
+    tags += [t.strip() for t in str(m.get("tags") or "").split(",") if t.strip()]
+
+    fm: list[str] = ["---", f"id: {m.get('id', '')}", f"title: {_yaml_str(title)}"]
+    fm.append("tags:")
+    fm += [f"  - {tag}" for tag in tags]
+    if project:
+        fm.append(f"project: {_yaml_str(project)}")
+    if scope:
+        fm.append(f"scope: {_yaml_str(scope)}")
+    fm.append(f"memory_type: {mtype}")
+    if source:
+        fm.append(f"source: {source}")
+    if agent_id:  # a memory of one agent; a shared one has none
+        fm.append(f"agent_id: {_yaml_str(agent_id)}")
+    if created_at:
+        fm.append(f"created_at: {_yaml_str(created_at)}")
+    if last_accessed:
+        fm.append(f"last_accessed: {_yaml_str(last_accessed)}")
+    if access_count:
+        fm.append(f"access_count: {access_count}")
+    fm.append("---")
+    return fm
+
+
+def _project_page(name: str, memories: list[Memory], note_refs: NoteRefs) -> str:
+    """The page of one project: its memories, scope by scope."""
+    by_scope = _grouped(memories, "scope", "_general")
+    by_type = _grouped(memories, "memory_type", "general")
+    type_summary = ", ".join(f"{len(by_type[mt])} {mt}" for mt in sorted(by_type))
+
+    lines = [
+        "---",
+        f"project: {_yaml_str(name)}",
+        "tags:",
+        "  - myelin",
+        f"  - project/{_slugify(name)}",
+        "---",
+        "",
+        f"# {name}",
+        "",
+        f"> {len(memories)} memories — {type_summary}",
+        "",
+    ]
+    for sc in sorted(by_scope):
+        display_sc = sc if sc != "_general" else "General"
+        lines.append(f"\n## {display_sc}\n")
+        lines += _links(by_scope[sc], note_refs, _type_mark)
+    return "\n".join(lines) + "\n"
+
+
+def _scope_page(name: str, memories: list[Memory], note_refs: NoteRefs) -> str:
+    """The page of one scope: its memories, project by project."""
+    by_project = _grouped(memories, "project", "_none")
+
+    lines = [
+        "---",
+        f"scope: {_yaml_str(name)}",
+        "tags:",
+        "  - myelin",
+        f"  - scope/{_slugify(name)}",
+        "---",
+        "",
+        f"# Scope: {name}",
+        "",
+        f"> {len(memories)} memories",
+        "",
+    ]
+    for pj in sorted(by_project):
+        display_pj = pj if pj != "_none" else "No project"
+        lines.append(f"\n## {display_pj}\n")
+        lines += _links(by_project[pj], note_refs)
+    return "\n".join(lines) + "\n"
+
+
+def _index_page(
+    written: int,
+    by_type: dict[str, list[Memory]],
+    by_project: dict[str, list[Memory]],
+    by_scope: dict[str, list[Memory]],
+    note_refs: NoteRefs,
+) -> str:
+    """The note at the root of the vault: counts, then every memory."""
+    lines = [
+        "---",
+        "tags:",
+        "  - myelin",
+        "  - index",
+        "---",
+        "",
+        "# Myelin Memory Index",
+        "",
+        f"Exported **{written}** memories across **{len(by_project)}** projects "
+        f"and **{len(by_type)}** memory types.",
+        "",
+    ]
+
+    # Stats table
+    if by_type:
+        lines += ["## By Type", "", "| Type | Count |", "| --- | --- |"]
+        lines += [f"| {mt} | {len(by_type[mt])} |" for mt in sorted(by_type)]
+        lines.append("")
+
+    if by_project:
+        lines += ["## By Project", ""]
+        lines += [
+            f"- [[Projects/{_slugify(name)}|{name}]] ({len(by_project[name])} memories)"
+            for name in sorted(by_project)
+        ]
+        lines.append("")
+
+    if by_scope:
+        lines += ["## By Scope", ""]
+        lines += [
+            f"- [[Scopes/{_slugify(sc)}|{sc}]] ({len(by_scope[sc])} memories)"
+            for sc in sorted(by_scope)
+        ]
+        lines.append("")
+
+    # Full listing grouped by project → memory_type
+    lines += ["## All Memories", ""]
+    if by_project:
+        for name in sorted(by_project):
+            lines.append(f"\n### {name}\n")
+            of_type = _grouped(by_project[name], "memory_type", "general")
+            for mt in sorted(of_type):
+                lines.append(f"\n#### {mt.title()}\n")
+                lines += _links(of_type[mt], note_refs, _scope_mark)
+    else:
+        # No projects — fall back to type grouping
+        for mtype in sorted(by_type):
+            lines.append(f"\n### {mtype.title()}\n")
+            lines += _links(by_type[mtype], note_refs)
+    return "\n".join(lines) + "\n"
+
+
 class ObsidianExporter(Exporter):
     """Export myelin memories to an Obsidian vault directory.
 
     Each memory becomes an individual Markdown note with YAML frontmatter
-    and optional entity wikilinks.  An index note is also written at the
-    vault root.
+    and optional entity wikilinks.  A page per project, a page per scope and
+    an index note at the vault root link to the notes.
     """
 
-    # 159 statements and a complexity of 54: the notes and four index pages in
-    # one function.  To be split; until then it is outside the limits.
-    def export(  # noqa: C901, PLR0915
+    def export(
         self,
         memories: list[dict[str, Any]],
         dest: Path,
@@ -101,7 +326,9 @@ class ObsidianExporter(Exporter):
         dest:
             Vault root directory.  Created if it does not exist.
         **opts:
-            Reserved for future options (e.g. ``include_entity_links=False``).
+            ``include_entity_links`` (bool, default true) and ``skip_ids``:
+            ids of memories whose note is on disk already and is not
+            written again, though the index pages still link to it.
 
         Returns
         -------
@@ -115,282 +342,51 @@ class ObsidianExporter(Exporter):
         memories_root = dest / "Memories"
         memories_root.mkdir(exist_ok=True)
 
-        # Build lookup structures for index pages
-        by_type: dict[str, list[dict[str, Any]]] = {}
-        by_project: dict[str, list[dict[str, Any]]] = {}
-        by_scope: dict[str, list[dict[str, Any]]] = {}
-
-        for m in memories:
-            mtype = str(m.get("memory_type") or "general")
-            project = str(m.get("project") or "")
-            scope = str(m.get("scope") or "")
-            by_type.setdefault(mtype, []).append(m)
-            if project:
-                by_project.setdefault(project, []).append(m)
-            if scope:
-                by_scope.setdefault(scope, []).append(m)
+        by_type = _grouped(memories, "memory_type", "general")
+        by_project = _grouped(memories, "project")
+        by_scope = _grouped(memories, "scope")
 
         written = 0
-        # note_refs[id] = (rel_link, title) for use in index pages
-        note_refs: dict[str, tuple[str, str]] = {}
-
+        note_refs: NoteRefs = {}
         for mtype in sorted(by_type):
-            mems = by_type[mtype]
             type_dir = memories_root / mtype
             type_dir.mkdir(exist_ok=True)
 
-            for m in mems:
-                mid: str = str(m.get("id", ""))
-                content: str = str(m.get("content", ""))
+            for m in by_type[mtype]:
+                mid = str(m.get("id", ""))
+                content = str(m.get("content", ""))
                 if not content:
                     continue
 
                 title = _first_line(content)
                 slug = _slugify(title)
                 fname = f"{mid[:8]}-{slug}.md" if slug else f"{mid[:8]}.md"
-
-                rel_link = f"Memories/{mtype}/{fname[:-3]}"
-                note_refs[mid] = (rel_link, title)  # always register for index
+                # Registered whether written or not: the index pages link to it.
+                note_refs[mid] = (f"Memories/{mtype}/{fname[:-3]}", title)
 
                 if mid in skip_ids:
                     continue  # file already up to date on disk
 
-                # --- YAML frontmatter ---
-                project = str(m.get("project") or "")
-                scope = str(m.get("scope") or "")
-                source = str(m.get("source") or "")
-                agent_id = str(m.get("agent_id") or "")
-                created_at = str(m.get("created_at") or "")
-                last_accessed = str(m.get("last_accessed") or "")
-                access_count = m.get("access_count", 0)
-                raw_tags = str(m.get("tags") or "")
-
-                tags = ["myelin", f"type/{mtype}"]
-                if project:
-                    tags.append(f"project/{project}")
-                if scope:
-                    tags.append(f"scope/{scope}")
-                for t in raw_tags.split(","):
-                    t = t.strip()
-                    if t:
-                        tags.append(t)
-
-                fm: list[str] = ["---", f"id: {mid}", f"title: {_yaml_str(title)}"]
-                fm.append("tags:")
-                for tag in tags:
-                    fm.append(f"  - {tag}")
-                if project:
-                    fm.append(f"project: {_yaml_str(project)}")
-                if scope:
-                    fm.append(f"scope: {_yaml_str(scope)}")
-                fm.append(f"memory_type: {mtype}")
-                if source:
-                    fm.append(f"source: {source}")
-                if agent_id:  # a memory of one agent; a shared one has none
-                    fm.append(f"agent_id: {_yaml_str(agent_id)}")
-                if created_at:
-                    fm.append(f"created_at: {_yaml_str(created_at)}")
-                if last_accessed:
-                    fm.append(f"last_accessed: {_yaml_str(last_accessed)}")
-                if access_count:
-                    fm.append(f"access_count: {access_count}")
-                fm.append("---")
-
-                # --- Body ---
-                body_parts = [content]
-
-                # Context callout (project + scope header)
-                if project or scope:
-                    ctx_parts = []
-                    if project:
-                        ctx_parts.append(f"**Project:** {project}")
-                    if scope:
-                        ctx_parts.append(f"**Scope:** {scope}")
-                    if raw_tags:
-                        ctx_parts.append(f"**Tags:** {raw_tags}")
-                    body_parts.append(
-                        "\n> [!info] Context\n> " + "  \n> ".join(ctx_parts)
-                    )
-
-                if include_entity_links:
-                    entities = extract_entities(content)
-                    if entities:
-                        body_parts.append("\n## Related\n")
-                        body_parts.append(
-                            " ".join(f"[[{e}]]" for e in sorted(set(entities)))
-                        )
-
-                note = "\n".join(fm) + "\n\n" + "\n".join(body_parts) + "\n"
+                note = _note(m, mtype, title, include_entity_links)
                 (type_dir / fname).write_text(note, encoding="utf-8")
                 written += 1
 
-        # --- Project index pages ---
         if by_project:
             proj_dir = dest / "Projects"
             proj_dir.mkdir(exist_ok=True)
-            for proj_name in sorted(by_project):
-                proj_mems = by_project[proj_name]
-                # Group by scope within project
-                by_scope_within: dict[str, list[dict[str, Any]]] = {}
-                for m in proj_mems:
-                    sc = str(m.get("scope") or "_general")
-                    by_scope_within.setdefault(sc, []).append(m)
+            for name in sorted(by_project):
+                page = _project_page(name, by_project[name], note_refs)
+                (proj_dir / f"{_slugify(name)}.md").write_text(page, encoding="utf-8")
 
-                # Collect memory type distribution
-                type_counts: dict[str, int] = {}
-                for m in proj_mems:
-                    mt = str(m.get("memory_type") or "general")
-                    type_counts[mt] = type_counts.get(mt, 0) + 1
-                type_summary = ", ".join(
-                    f"{cnt} {mt}" for mt, cnt in sorted(type_counts.items())
-                )
-
-                lines = [
-                    "---",
-                    f"project: {_yaml_str(proj_name)}",
-                    "tags:",
-                    "  - myelin",
-                    f"  - project/{_slugify(proj_name)}",
-                    "---",
-                    "",
-                    f"# {proj_name}",
-                    "",
-                    f"> {len(proj_mems)} memories — {type_summary}",
-                    "",
-                ]
-                for sc in sorted(by_scope_within):
-                    display_sc = sc if sc != "_general" else "General"
-                    lines.append(f"\n## {display_sc}\n")
-                    for m in by_scope_within[sc]:
-                        mid = str(m.get("id", ""))
-                        ref = note_refs.get(mid)
-                        if ref:
-                            rel_link, title = ref
-                            mt = str(m.get("memory_type") or "")
-                            lines.append(
-                                f"- [[{rel_link}|{title[:60]}]]"
-                                + (f" `{mt}`" if mt else "")
-                            )
-
-                (proj_dir / f"{_slugify(proj_name)}.md").write_text(
-                    "\n".join(lines) + "\n", encoding="utf-8"
-                )
-
-        # --- Scope index pages ---
         if by_scope:
             scope_dir = dest / "Scopes"
             scope_dir.mkdir(exist_ok=True)
-            for scope_name in sorted(by_scope):
-                scope_mems = by_scope[scope_name]
-                # Group by project within scope
-                by_proj_within: dict[str, list[dict[str, Any]]] = {}
-                for m in scope_mems:
-                    pj = str(m.get("project") or "_none")
-                    by_proj_within.setdefault(pj, []).append(m)
+            for name in sorted(by_scope):
+                page = _scope_page(name, by_scope[name], note_refs)
+                (scope_dir / f"{_slugify(name)}.md").write_text(page, encoding="utf-8")
 
-                lines = [
-                    "---",
-                    f"scope: {_yaml_str(scope_name)}",
-                    "tags:",
-                    "  - myelin",
-                    f"  - scope/{_slugify(scope_name)}",
-                    "---",
-                    "",
-                    f"# Scope: {scope_name}",
-                    "",
-                    f"> {len(scope_mems)} memories",
-                    "",
-                ]
-                for pj in sorted(by_proj_within):
-                    display_pj = pj if pj != "_none" else "No project"
-                    lines.append(f"\n## {display_pj}\n")
-                    for m in by_proj_within[pj]:
-                        mid = str(m.get("id", ""))
-                        ref = note_refs.get(mid)
-                        if ref:
-                            rel_link, title = ref
-                            lines.append(f"- [[{rel_link}|{title[:60]}]]")
-
-                (scope_dir / f"{_slugify(scope_name)}.md").write_text(
-                    "\n".join(lines) + "\n", encoding="utf-8"
-                )
-
-        # --- Memory Index (project-grouped) ---
-        index_lines = [
-            "---",
-            "tags:",
-            "  - myelin",
-            "  - index",
-            "---",
-            "",
-            "# Myelin Memory Index",
-            "",
-            f"Exported **{written}** memories across **{len(by_project)}** projects "
-            f"and **{len(by_type)}** memory types.",
-            "",
-        ]
-
-        # Stats table
-        if by_type:
-            index_lines += ["## By Type", "", "| Type | Count |", "| --- | --- |"]
-            for mt in sorted(by_type):
-                index_lines.append(f"| {mt} | {len(by_type[mt])} |")
-            index_lines.append("")
-
-        if by_project:
-            index_lines += ["## By Project", ""]
-            for proj_name in sorted(by_project):
-                proj_slug = _slugify(proj_name)
-                index_lines.append(
-                    f"- [[Projects/{proj_slug}|{proj_name}]] "
-                    f"({len(by_project[proj_name])} memories)"
-                )
-            index_lines.append("")
-
-        if by_scope:
-            index_lines += ["## By Scope", ""]
-            for sc in sorted(by_scope):
-                sc_slug = _slugify(sc)
-                index_lines.append(
-                    f"- [[Scopes/{sc_slug}|{sc}]] ({len(by_scope[sc])} memories)"
-                )
-            index_lines.append("")
-
-        # Full listing grouped by project → memory_type
-        index_lines += ["## All Memories", ""]
-        if by_project:
-            for proj_name in sorted(by_project):
-                index_lines.append(f"\n### {proj_name}\n")
-                proj_by_type: dict[str, list[dict[str, Any]]] = {}
-                for m in by_project[proj_name]:
-                    mt = str(m.get("memory_type") or "general")
-                    proj_by_type.setdefault(mt, []).append(m)
-                for mt in sorted(proj_by_type):
-                    index_lines.append(f"\n#### {mt.title()}\n")
-                    for m in proj_by_type[mt]:
-                        mid = str(m.get("id", ""))
-                        ref = note_refs.get(mid)
-                        if ref:
-                            rel_link, title = ref
-                            sc = str(m.get("scope") or "")
-                            index_lines.append(
-                                f"- [[{rel_link}|{title[:60]}]]"
-                                + (f" _{sc}_" if sc else "")
-                            )
-        else:
-            # No projects — fall back to type grouping
-            for mtype in sorted(by_type):
-                index_lines.append(f"\n### {mtype.title()}\n")
-                for m in by_type[mtype]:
-                    mid = str(m.get("id", ""))
-                    ref = note_refs.get(mid)
-                    if ref:
-                        rel_link, title = ref
-                        index_lines.append(f"- [[{rel_link}|{title[:60]}]]")
-
-        (dest / "Memory Index.md").write_text(
-            "\n".join(index_lines) + "\n", encoding="utf-8"
-        )
+        index = _index_page(written, by_type, by_project, by_scope, note_refs)
+        (dest / "Memory Index.md").write_text(index, encoding="utf-8")
 
         return written
 
