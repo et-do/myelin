@@ -691,6 +691,9 @@ class MemoryEngine:
 
         Frontmatter metadata in Markdown/text files overrides the *project*,
         *scope*, *language*, *memory_type*, *tags*, and *source* defaults.
+        A memory is shared unless its file names an ``agent_id``, as the
+        files written by ``export``, ``export-md`` and ``obsidian-export`` do
+        for a memory that belongs to one agent.
 
         Returns a summary dict with ``stored``, ``skipped``, and ``errors``.
         """

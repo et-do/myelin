@@ -363,6 +363,8 @@ def ingest(
     - ``.txt`` / ``.md``: file body stored as one memory.  Optional YAML
       frontmatter (between ``---`` delimiters) sets project, scope, language,
       memory_type, tags, and source for that file.
+    - Memories are shared with every agent unless a file names the
+      ``agent_id`` they belong to, as the files of ``myelin export`` do.
     - ``.json``: array of objects with a ``"content"`` key (same shape as
       ``myelin export`` output).
     - **directory**: recurse and ingest every supported file found.

@@ -101,7 +101,15 @@ def cmd_export_md(args: argparse.Namespace, engine: MemoryEngine) -> None:
         }
         skip_ids = {m["id"] for m in memories} - to_write
 
-    meta_fields = ("project", "scope", "language", "memory_type", "source", "tags")
+    meta_fields = (
+        "project",
+        "scope",
+        "language",
+        "memory_type",
+        "source",
+        "tags",
+        "agent_id",
+    )
     count = unchanged = 0
     written_mems: list[dict[str, Any]] = []
     for mem in memories:
@@ -153,7 +161,15 @@ def cmd_import_md(args: argparse.Namespace, engine: MemoryEngine) -> None:
     """Import memories from a directory of Markdown files with YAML frontmatter."""
     fm_re = re.compile(r"^---\r?\n(.*?)\r?\n---\r?\n?", re.DOTALL)
     kv_re = re.compile(r"^(\w+)\s*:\s*(.+)$", re.MULTILINE)
-    meta_fields = {"project", "scope", "language", "memory_type", "source", "tags"}
+    meta_fields = {
+        "project",
+        "scope",
+        "language",
+        "memory_type",
+        "source",
+        "tags",
+        "agent_id",
+    }
 
     md_dir = args.input_dir
     md_path = Path(md_dir)
@@ -207,6 +223,7 @@ def cmd_import_md(args: argparse.Namespace, engine: MemoryEngine) -> None:
             language=meta.get("language", ""),
             tags=meta.get("tags", ""),
             source=meta.get("source", args.source),
+            agent_id=meta.get("agent_id", ""),
         )
         if result.get("status") in {"stored", "updated"}:
             stored += 1

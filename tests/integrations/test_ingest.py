@@ -238,6 +238,44 @@ class TestIngestFileJson:
 # ---------------------------------------------------------------------------
 
 
+class TestTheAgentAMemoryBelongsTo:
+    """A file that names the agent puts the memory in that agent's namespace;
+    one that does not, in the shared one."""
+
+    def test_a_json_export_names_it_per_memory(self, tmp_path: Path) -> None:
+        f = tmp_path / "memories.json"
+        f.write_text(
+            json.dumps(
+                [
+                    {"content": "Only the bot needs this", "agent_id": "ci-bot"},
+                    {"content": "Everybody should know this", "agent_id": ""},
+                    {"content": "Written by hand, without the key"},
+                ]
+            )
+        )
+        store = _make_store_fn()
+        ingest_file(f, store_fn=store)
+        assert [call[1]["agent_id"] for call in store.call_args_list] == [
+            "ci-bot",
+            "",
+            "",
+        ]
+
+    def test_a_markdown_header_names_it(self, tmp_path: Path) -> None:
+        f = tmp_path / "note.md"
+        f.write_text("---\nagent_id: ci-bot\n---\n\nOnly the bot needs this")
+        store = _make_store_fn()
+        ingest_file(f, store_fn=store)
+        assert store.call_args[1]["agent_id"] == "ci-bot"
+
+    def test_a_note_without_a_header_is_shared(self, tmp_path: Path) -> None:
+        f = tmp_path / "note.md"
+        f.write_text("Everybody should know this")
+        store = _make_store_fn()
+        ingest_file(f, store_fn=store)
+        assert store.call_args[1]["agent_id"] == ""
+
+
 class TestIngestDirectory:
     def test_ingests_mixed_files(self, tmp_path: Path) -> None:
         (tmp_path / "a.md").write_text("Markdown content about authentication system.")

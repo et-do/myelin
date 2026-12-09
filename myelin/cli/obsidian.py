@@ -114,6 +114,7 @@ def cmd_obsidian_import(args: argparse.Namespace, engine: MemoryEngine) -> None:
             language=meta.get("language", ""),
             tags=meta.get("tags", ""),
             source=meta.get("source", args.source),
+            agent_id=meta.get("agent_id", ""),
         )
         if result.get("status") in {"stored", "updated"}:
             stored += 1

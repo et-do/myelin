@@ -4,7 +4,8 @@ Supports three source formats:
 
 - **Plain text / Markdown** (``.txt``, ``.md``): the file body becomes a
   single store call; frontmatter metadata (YAML between ``---`` delimiters)
-  is parsed and mapped to project/scope/tags/source fields.
+  is parsed and mapped to project/scope/tags/source fields, and to the
+  agent the memory belongs to (``agent_id``) when the file names one.
 
 - **JSON export** (``.json``): expects a list of objects in the same shape
   produced by ``myelin export``.  Each object must have a ``"content"`` key;
@@ -57,7 +58,15 @@ class IngestResult:
 _FRONTMATTER_RE = re.compile(r"^---\r?\n(.*?)\r?\n---\r?\n?", re.DOTALL)
 _KV_RE = re.compile(r"^(\w+)\s*:\s*(.+)$", re.MULTILINE)
 
-_METADATA_KEYS = {"project", "scope", "language", "memory_type", "source", "tags"}
+_METADATA_KEYS = {
+    "project",
+    "scope",
+    "language",
+    "memory_type",
+    "source",
+    "tags",
+    "agent_id",
+}
 
 
 def _parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
@@ -162,6 +171,7 @@ def _ingest_text_file(
         memory_type=meta.get("memory_type", ""),
         tags=meta.get("tags", ""),
         source=meta.get("source", default_source),
+        agent_id=meta.get("agent_id", ""),
     )
     if r.get("status") in {"stored", "updated"}:
         result.stored += 1
@@ -206,6 +216,7 @@ def _ingest_json_file(
             memory_type=item.get("memory_type", ""),
             tags=tags,
             source=item.get("source", default_source) or default_source,
+            agent_id=item.get("agent_id") or "",
         )
         if r.get("status") in {"stored", "updated"}:
             result.stored += 1
