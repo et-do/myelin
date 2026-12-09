@@ -171,7 +171,42 @@ class Hippocampus:
 
         # Gate check on full content (dedup + length)
         embedding = self._embedder.encode(content).tolist()
+        admitted, replaced_id = self._admit(content, embedding, meta, overwrite)
+        if not admitted:
+            return None
 
+        # PFC schema-consistent encoding: auto-classify if no type provided
+        if meta.memory_type is None:
+            mt = classify_memory_type(content)
+            meta = meta.model_copy(update={"memory_type": mt})
+
+        # Chunk if content exceeds the model's effective window
+        segments = chunk(
+            content,
+            max_chars=self._settings.chunk_max_chars,
+            overlap_chars=self._settings.chunk_overlap_chars,
+        )
+        if len(segments) <= 1:
+            memory = self._store_whole(content, embedding, meta)
+        else:
+            memory = self._store_chunks(content, segments, meta)
+        if replaced_id:
+            memory.replaced_id = replaced_id
+        return memory
+
+    def _admit(
+        self,
+        content: str,
+        embedding: list[float],
+        meta: MemoryMetadata,
+        overwrite: bool,
+    ) -> tuple[bool, str | None]:
+        """Whether *content* may be stored, and the memory it replaced for that.
+
+        The gate turns down what is too short or a near-duplicate of a
+        memory in the same namespace.  With *overwrite*, a near-duplicate is
+        deleted instead and its parent id returned.
+        """
         existing_sim: list[float] = []
         nearest_parent_id: str | None = None
         if self._chroma.memories.count() > 0:
@@ -188,80 +223,65 @@ class Hippocampus:
                 nearest_parent_id = str(nearest_meta.get("parent_id", "")) or None
 
         ok, reason = passes_gate(content, existing_sim, cfg=self._settings)
-        replaced_id: str | None = None
-        if not ok:
-            if overwrite and reason.startswith("near-duplicate") and nearest_parent_id:
-                # Remove the stale memory so the replacement can be stored.
-                self._delete_memory_by_parent_id(nearest_parent_id)
-                replaced_id = nearest_parent_id
-            else:
-                return None
+        if ok:
+            return True, None
+        if overwrite and reason.startswith("near-duplicate") and nearest_parent_id:
+            # Remove the stale memory so the replacement can be stored.
+            self._delete_memory_by_parent_id(nearest_parent_id)
+            return True, nearest_parent_id
+        return False, None
 
-        # PFC schema-consistent encoding: auto-classify if no type provided
-        if meta.memory_type is None:
-            mt = classify_memory_type(content)
-            meta = meta.model_copy(update={"memory_type": mt})
-
-        # Chunk if content exceeds the model's effective window
-        segments = chunk(
-            content,
-            max_chars=self._settings.chunk_max_chars,
-            overlap_chars=self._settings.chunk_overlap_chars,
+    def _store_whole(
+        self, content: str, embedding: list[float], meta: MemoryMetadata
+    ) -> Memory:
+        """Store content that fits the model's window as one record."""
+        memory = Memory(content=content, metadata=meta)
+        chroma_meta = chroma_metadata(memory, meta.tags)
+        # Set parent_id = memory.id so gist-guided recall can
+        # filter on parent_id uniformly (single + multi chunk).
+        chroma_meta["parent_id"] = memory.id
+        self._chroma.memories.add(
+            ids=[memory.id],
+            embeddings=[embedding],
+            documents=[content],
+            metadatas=[chroma_meta],
         )
+        # Perirhinal gist for single-chunk memories
+        try:
+            gist = summarise(content)
+            if gist:
+                self._chroma.summaries.add(memory.id, gist)
+        except Exception:
+            logger.warning("Gist indexing failed for %s", memory.id, exc_info=True)
+        return memory
 
-        if len(segments) <= 1:
-            # Short content — store as single memory (original path)
-            memory = Memory(content=content, metadata=meta)
-            chroma_meta = chroma_metadata(memory, meta.tags)
-            # Set parent_id = memory.id so gist-guided recall can
-            # filter on parent_id uniformly (single + multi chunk).
-            chroma_meta["parent_id"] = memory.id
-            self._chroma.memories.add(
-                ids=[memory.id],
-                embeddings=[embedding],
-                documents=[content],
-                metadatas=[chroma_meta],
-            )
-            # Perirhinal gist for single-chunk memories
-            try:
-                gist = summarise(content)
-                if gist:
-                    self._chroma.summaries.add(memory.id, gist)
-            except Exception:
-                logger.warning("Gist indexing failed for %s", memory.id, exc_info=True)
-            if replaced_id:
-                memory.replaced_id = replaced_id
-            return memory
+    def _store_chunks(
+        self, content: str, segments: list[str], meta: MemoryMetadata
+    ) -> Memory:
+        """Store long content as one record per segment under a shared parent id.
 
-        # Long content — store each chunk with shared parent_id
+        Returns the first segment's Memory.
+        """
         parent_id = uuid4().hex
 
         # Batch-encode all chunks at once (much faster than one-at-a-time)
         seg_embeddings = self._embedder.encode(segments)
 
-        ids: list[str] = []
-        documents: list[str] = []
+        memories: list[Memory] = []
         embeddings: list[list[float]] = []
         metadatas: list[dict[str, Any]] = []
-        first_memory: Memory | None = None
-
         for seg, seg_emb in zip(segments, seg_embeddings):
             chunk_meta = meta.model_copy(update={"parent_id": parent_id})
             memory = Memory(content=seg, metadata=chunk_meta)
-
-            ids.append(memory.id)
-            documents.append(seg)
+            memories.append(memory)
             embeddings.append(seg_emb.tolist())
-            chroma_m = chroma_metadata(memory, meta.tags)
-            metadatas.append(chroma_m)
-
-            if first_memory is None:
-                first_memory = memory
+            metadatas.append(chroma_metadata(memory, meta.tags))
+        ids = [memory.id for memory in memories]
 
         self._chroma.memories.add(
             ids=ids,
             embeddings=embeddings,
-            documents=documents,
+            documents=[memory.content for memory in memories],
             metadatas=metadatas,
         )
 
@@ -287,10 +307,7 @@ class Hippocampus:
                 parent_id,
                 exc_info=True,
             )
-
-        if first_memory is not None and replaced_id:
-            first_memory.replaced_id = replaced_id
-        return first_memory
+        return memories[0]
 
     # ------------------------------------------------------------------
     # Recall
