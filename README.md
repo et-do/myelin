@@ -579,12 +579,14 @@ vault/
     └── prospective/← plans, advice
 ```
 
-To bring hand-edited or new notes back into myelin:
+To bring notes back into myelin:
 
 ```bash
 myelin obsidian-import ~/vaults/work
 myelin obsidian-import ~/vaults/work --source obsidian
 ```
+
+A note that `obsidian-export` wrote comes back as the memory it was written from. The context block and the `## Related` links below its text and the vault's own tags (`myelin`, `type/…`, `project/…`, `scope/…`) are left out, so importing a vault into the store it came from adds only the notes that are new. A note you edited does not replace its memory: a small edit is skipped as a duplicate, and a larger one is stored next to the original.
 
 The `debug-recall` command runs a recall query and shows exactly what happened at each stage of the pipeline:
 

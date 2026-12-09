@@ -211,7 +211,13 @@ class TestObsidian:
         self, engine: MemoryEngine, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> Path:
         """A vault exported from two memories of different projects."""
-        engine.store(DEPLOY, project="ops", scope="release", memory_type="procedural")
+        engine.store(
+            DEPLOY,
+            project="ops",
+            scope="release",
+            memory_type="procedural",
+            tags="deploy,release-day",
+        )
         engine.store(BACKUPS, project="data", memory_type="semantic")
         return tmp_path / "vault"
 
@@ -269,12 +275,31 @@ class TestObsidian:
         assert capsys.readouterr().out == (
             f"Imported 2 memories (0 skipped) from {vault}/\n"
         )
-        (deploy,) = (
-            m for m in stored_in(elsewhere) if str(m["content"]).startswith(DEPLOY)
+        arrived = {m["content"]: m for m in stored_in(elsewhere)}
+        assert set(arrived) == {DEPLOY, BACKUPS}
+        assert arrived[DEPLOY]["project"] == "ops"
+        assert arrived[DEPLOY]["scope"] == "release"
+        assert arrived[DEPLOY]["memory_type"] == "procedural"
+        assert arrived[DEPLOY].get("tags") == "deploy,release-day"
+        assert not arrived[BACKUPS].get("tags")
+
+    def test_a_vault_imported_into_the_store_it_came_from_adds_nothing(
+        self,
+        vault: Path,
+        tmp_settings: MyelinSettings,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        run("obsidian-export", str(vault))
+        capsys.readouterr()
+
+        run("obsidian-import", str(vault))
+
+        assert capsys.readouterr().out == (
+            f"Imported 0 memories (2 skipped) from {vault}/\n"
         )
-        assert deploy["project"] == "ops"
-        assert deploy["scope"] == "release"
-        assert deploy["memory_type"] == "procedural"
+        assert sorted(str(m["content"]) for m in stored_in(tmp_settings)) == sorted(
+            [DEPLOY, BACKUPS]
+        )
 
     def test_a_second_import_skips_the_notes_it_has_seen(
         self,
