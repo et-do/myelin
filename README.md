@@ -256,8 +256,11 @@ callers regardless of `agent_id`.
 
 The shared namespace (no `agent_id`) is intentional for shared project context
 that every agent should see, such as architectural decisions and conventions.
-`myelin import`, `import-md`, `ingest` and the Obsidian/GitHub importers write
-to it.
+The imports (`myelin import`, `import-md`, `ingest`, `obsidian-import`,
+`github-import`) write to it, unless a file names the agent a memory belongs
+to. Myelin's own exports (`export`, `export-md`, `obsidian-export`) name it, so
+a memory that was one agent's is still that agent's after an export and an
+import.
 
 ```bash
 # Scope a debug-recall diagnostic to one namespace

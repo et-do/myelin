@@ -5,9 +5,8 @@ What is in progress, what comes next, and the backlog. Finished work is not list
 ## Where things stand (9 Dec 2026)
 
 - **Released:** 0.8.0 (7 Dec 2026): `myelin reindex`; recall and store no longer fail with "Nothing found on disk" on Windows and macOS; a directory that 0.6.0 or older damaged is reported and not searched. `CHANGELOG.md` has the list.
-- **On `main`, not yet released:** `github-import --incremental` skips the commits it has read (#142); the command line as a package (#143) and the store as three classes (#137, #140, #141), no change in behaviour.
-- **Open branch:** `fix/obsidian-round-trip` (a vault written by `obsidian-export` is imported as the memories it was written from; this plan update).
-- **Known bug, not fixed yet:** a memory that belongs to one agent comes back shared with every agent after `export-md` + `import-md` or `obsidian-export` + `obsidian-import`. Item 3 has the details; it is the next PR (`fix/export-agent-namespace`).
+- **On `main`, not yet released:** `github-import --incremental` skips the commits it has read (#142); a vault written by `obsidian-export` is imported as the memories it was written from (#144); the command line as a package (#143) and the store as three classes (#137, #140, #141), no change in behaviour.
+- **Open branch:** `fix/export-agent-namespace` (a memory that belongs to one agent keeps its namespace through `export-md`, the Obsidian vault and `ingest`; this plan update).
 
 ## Next up, in order
 
@@ -46,10 +45,9 @@ One branch and one PR into `main` per item.
      1. A ratchet: ruff's `PLR0915` and `C901` set at today's worst values and lowered as functions are split.
      2. The names (above) last, because they touch every file.
    - The commands that move memories in and out as files, found on 8 Dec 2026. No test ran `export`, `ingest`, `obsidian-export`, `obsidian-import` or `github-import` through the program; now every command has one (`tests/test_cli_transfer.py`), and writing them found two bugs. Each entry is its own PR:
-     - **`fix/export-agent-namespace`, next.** `export-md` and `obsidian-export` do not write a memory's agent namespace, and `import-md`, `obsidian-import` and `ingest` do not read one, so a memory that was private to an agent comes back shared with all of them. Measured on 9 Dec 2026: of ten memories exported to a vault and imported into the same store, the one that belonged to an agent was stored again, as a shared memory. `export` and `import` (JSON) keep the namespace.
+     - **Next.** Reading the `key: value` header of a note is `integrations/frontmatter.py` for the Obsidian importer. `import-md` (`cli/transfer.py`) and `ingest` (`integrations/ingest.py`) still have a pattern of their own that runs past the end of the line (a key with nothing after the colon takes the next line as its value) and reads a YAML list of tags as its first item. Move both to `frontmatter.read`.
      - An import cannot change a memory. Measured on 9 Dec 2026 with `obsidian-import`: a note in which one word was corrected is skipped as a near-duplicate, and a note with a sentence added is stored next to the original. The note's `id` is written by the exporter and ignored by the importer. Replacing the memory with that id would need a decision on what happens to its dates, pins and links.
      - A store that imported its own vault with 0.8.0 or older holds second copies of its memories, each with a `> [!info] Context` block at the end of its text. Nothing removes them. Since `fix/obsidian-round-trip` an export of such a store imports as clean text, in which the copies count as duplicates.
-     - Reading the `key: value` header of a note is `integrations/frontmatter.py` for the Obsidian importer. `import-md` (`cli/transfer.py`) and `ingest` (`integrations/ingest.py`) still have a pattern of their own that runs past the end of the line (a key with nothing after the colon takes the next line as its value) and reads a YAML list of tags as its first item. Move both to `frontmatter.read`.
      - `export-md` and `import-md` read and write their files inside the command, while the other formats have an adapter in `integrations/`. Four commands open the record of incremental runs (`sync.db`) themselves; by the layout rule the engine should own it.
      - `import` counts a memory as imported only when it was stored, the other imports also when it replaced one. `export` and `import` open their JSON file without naming an encoding, which on Windows is not UTF-8.
      - Importing `myelin.cli` takes more than a second before any command runs, most of it in pydantic (`config`, `models`) and in `myelin.recall`, which the engine imports. Not measured carefully yet.

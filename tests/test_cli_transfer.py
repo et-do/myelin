@@ -326,6 +326,61 @@ class TestObsidian:
         assert (elsewhere.data_dir / "sync.db").is_file()
 
 
+class TestAgentNamespace:
+    """A memory that belongs to one agent still does after a trip through files."""
+
+    # The command that writes, the one that reads, and what is written.
+    TRIPS = (
+        ("export", "import", "memories.json"),
+        ("export", "ingest", "memories.json"),
+        ("export-md", "import-md", "markdown"),
+        ("export-md", "ingest", "markdown"),
+        ("obsidian-export", "obsidian-import", "vault"),
+    )
+
+    @pytest.fixture(autouse=True)
+    def _one_shared_and_one_private_memory(self, engine: MemoryEngine) -> None:
+        engine.store(DEPLOY, project="ops")
+        engine.store(ONCALL, project="ops", agent_id="ci-bot")
+
+    @pytest.mark.parametrize(("out", "back", "name"), TRIPS)
+    def test_it_arrives_in_the_namespace_it_left(
+        self,
+        out: str,
+        back: str,
+        name: str,
+        elsewhere: MyelinSettings,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        run(out, str(tmp_path / name))
+
+        monkeypatch.setattr("myelin.cli.settings", elsewhere)
+        run(back, str(tmp_path / name))
+
+        owners = {m["content"]: m.get("agent_id") or "" for m in stored_in(elsewhere)}
+        assert owners == {DEPLOY: "", ONCALL: "ci-bot"}
+
+    @pytest.mark.parametrize(("out", "back", "name"), TRIPS)
+    def test_read_into_the_store_it_came_from_it_is_not_stored_again(
+        self,
+        out: str,
+        back: str,
+        name: str,
+        tmp_settings: MyelinSettings,
+        tmp_path: Path,
+    ) -> None:
+        """It used to come back as a shared memory, which the duplicate
+        check does not compare with the agent's own."""
+        run(out, str(tmp_path / name))
+        run(back, str(tmp_path / name))
+
+        owners = [
+            (m["content"], m.get("agent_id") or "") for m in stored_in(tmp_settings)
+        ]
+        assert sorted(owners) == sorted([(DEPLOY, ""), (ONCALL, "ci-bot")])
+
+
 def git(repo: Path, *command: str) -> None:
     identity = ["-c", "user.name=Test", "-c", "user.email=test@example.com"]
     subprocess.run(

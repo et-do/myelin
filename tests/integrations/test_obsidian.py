@@ -345,3 +345,15 @@ class TestAVaultComesBackAsItWentOut:
         ((content, meta),) = ObsidianImporter().import_(tmp_path)
         assert content == self.DEPLOY["content"]
         assert meta["tags"] == "deploy,release-day"
+
+    def test_the_agent_a_memory_belongs_to_is_written_and_read(
+        self, tmp_path: Path
+    ) -> None:
+        private = {**self.DEPLOY, "agent_id": "ci-bot"}
+        ((_, meta),) = self._round_trip(tmp_path, private)
+        assert meta["agent_id"] == "ci-bot"
+
+    def test_a_shared_memory_names_no_agent(self, tmp_path: Path) -> None:
+        ((_, meta),) = self._round_trip(tmp_path, {**self.DEPLOY, "agent_id": ""})
+        assert "agent_id" not in meta
+        assert "agent_id" not in next((tmp_path / "Memories").rglob("*.md")).read_text()

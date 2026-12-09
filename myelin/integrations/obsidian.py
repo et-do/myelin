@@ -13,7 +13,8 @@ Given ``--vault /path/to/vault``, the exporter writes::
         │   └── <id8>-<slug>.md
         └── …
 
-Each note contains YAML frontmatter (``id``, ``tags``, ``project``, …)
+Each note contains YAML frontmatter (``id``, ``tags``, ``project``, …, and
+``agent_id`` when the memory belongs to one agent)
 followed by the memory content and, when consolidation entities are
 available, a ``## Related`` section with ``[[entity]]`` wikilinks.  These
 wikilinks are what drive Obsidian's graph-view clustering.
@@ -156,6 +157,7 @@ class ObsidianExporter(Exporter):
                 project = str(m.get("project") or "")
                 scope = str(m.get("scope") or "")
                 source = str(m.get("source") or "")
+                agent_id = str(m.get("agent_id") or "")
                 created_at = str(m.get("created_at") or "")
                 last_accessed = str(m.get("last_accessed") or "")
                 access_count = m.get("access_count", 0)
@@ -182,6 +184,8 @@ class ObsidianExporter(Exporter):
                 fm.append(f"memory_type: {mtype}")
                 if source:
                     fm.append(f"source: {source}")
+                if agent_id:  # a memory of one agent; a shared one has none
+                    fm.append(f"agent_id: {_yaml_str(agent_id)}")
                 if created_at:
                     fm.append(f"created_at: {_yaml_str(created_at)}")
                 if last_accessed:
@@ -393,7 +397,7 @@ class ObsidianExporter(Exporter):
 # Importer
 # ---------------------------------------------------------------------------
 
-_META_FIELDS = ("project", "scope", "language", "memory_type", "source")
+_META_FIELDS = ("project", "scope", "language", "memory_type", "source", "agent_id")
 
 # What the exporter writes below a memory's text.  Only these exact shapes
 # are taken out: a memory may have a "## Related work" heading or a quotation
