@@ -84,7 +84,9 @@ class ObsidianExporter(Exporter):
     vault root.
     """
 
-    def export(
+    # 159 statements and a complexity of 54: the notes and four index pages in
+    # one function.  To be split; until then it is outside the limits.
+    def export(  # noqa: C901, PLR0915
         self,
         memories: list[dict[str, Any]],
         dest: Path,
