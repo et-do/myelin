@@ -42,6 +42,11 @@ uv run python -m benchmarks.regression.run            # full recall gate, ~45 mi
   State the exact git commands for their side.
 - Branch from local `main` (or a local branch), never from `origin/...`.
   Check `git branch -vv` shows no upstream before the first push.
+- Before the first commit of a session, and after a rebuild of the dev
+  container (which loses `~/.gitconfig`), check that `git config user.email`
+  is the author address of the commits on `main`
+  (`git log -1 --format=%ae origin/main`). Do not commit with another one:
+  GitHub writes it into `main` as a `Co-authored-by` line when it squashes.
 - Conventional commits. PRs are squash-merged and the PR title becomes the
   commit message.
 - A commit message is one sentence, two at most: the subject line, no body.
