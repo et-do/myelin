@@ -463,7 +463,7 @@ def _parse_args() -> argparse.Namespace:
     return args
 
 
-def main() -> None:
+def main() -> None:  # noqa: PLR0915  (99 statements; to be split by mode)
     """Run regression gate or create baseline."""
     args = _parse_args()
     create_baseline = args.create_baseline
