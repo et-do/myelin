@@ -18,7 +18,12 @@
     "containerEnv": {
         "CLAUDE_CONFIG_DIR": "/home/vscode/.claude"
     },
-    "postCreateCommand": "sudo chown vscode:vscode .venv /home/vscode/.claude /home/vscode/.myelin-dev && UV_LINK_MODE=copy uv sync --extra dev && uv run pre-commit install",
+    // The workspace is mounted from the host, where it belongs to another user,
+    // and git refuses to work in such a folder ("dubious ownership") until it is
+    // listed as safe.  Without that `pre-commit install` fails and ends the setup.
+    // It is listed in the system configuration: ~/.gitconfig is the user's, and
+    // VS Code copies it from the host.
+    "postCreateCommand": "sudo chown vscode:vscode .venv /home/vscode/.claude /home/vscode/.myelin-dev && sudo git config --system --add safe.directory ${containerWorkspaceFolder} && UV_LINK_MODE=copy uv sync --extra dev && uv run pre-commit install",
     // HF_TOKEN and OPENAI_API_KEY come from the host (the benchmarks use them).
     // PATH puts the checkout's own commands first, so `myelin`, `pytest` and
     // `ruff` in a terminal are the ones `uv sync` installed into .venv.
