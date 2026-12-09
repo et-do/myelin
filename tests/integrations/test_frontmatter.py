@@ -25,10 +25,10 @@ def test_quotes_around_a_value_are_not_part_of_it() -> None:
     assert fields == {"title": "Deploys: when", "created_at": "2026-12-01T10:00:00"}
 
 
-def test_a_key_with_nothing_after_the_colon_is_empty() -> None:
+def test_a_key_with_nothing_after_the_colon_has_no_value() -> None:
     """It used to take the next line as its value."""
     fields, _ = frontmatter.read("---\nproject:\nscope: auth\n---\ntext")
-    assert fields == {"project": "", "scope": "auth"}
+    assert fields == {"scope": "auth"}
 
 
 def test_a_list_of_items_comes_back_joined_with_commas() -> None:
@@ -51,4 +51,4 @@ def test_windows_line_ends() -> None:
 
 def test_an_indented_line_is_not_a_field() -> None:
     fields, _ = frontmatter.read("---\nmeta:\n  nested: value\nproject: api\n---\n")
-    assert fields == {"meta": "", "project": "api"}
+    assert fields == {"project": "api"}

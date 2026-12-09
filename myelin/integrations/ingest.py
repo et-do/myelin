@@ -3,9 +3,10 @@
 Supports three source formats:
 
 - **Plain text / Markdown** (``.txt``, ``.md``): the file body becomes a
-  single store call; frontmatter metadata (YAML between ``---`` delimiters)
-  is parsed and mapped to project/scope/tags/source fields, and to the
-  agent the memory belongs to (``agent_id``) when the file names one.
+  single store call; its header (``key: value`` lines between two ``---``
+  lines, read by :mod:`myelin.integrations.frontmatter`) gives the project,
+  scope, language, memory type, tags and source, and the agent the memory
+  belongs to (``agent_id``) when the file names one.
 
 - **JSON export** (``.json``): expects a list of objects in the same shape
   produced by ``myelin export``.  Each object must have a ``"content"`` key;
@@ -22,10 +23,11 @@ report progress without coupling to the store layer.
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from . import frontmatter
 
 # ---------------------------------------------------------------------------
 # Result container
@@ -49,47 +51,6 @@ class IngestResult:
         self.stored += other.stored
         self.skipped += other.skipped
         self.errors.extend(other.errors)
-
-
-# ---------------------------------------------------------------------------
-# Frontmatter parsing
-# ---------------------------------------------------------------------------
-
-_FRONTMATTER_RE = re.compile(r"^---\r?\n(.*?)\r?\n---\r?\n?", re.DOTALL)
-_KV_RE = re.compile(r"^(\w+)\s*:\s*(.+)$", re.MULTILINE)
-
-_METADATA_KEYS = {
-    "project",
-    "scope",
-    "language",
-    "memory_type",
-    "source",
-    "tags",
-    "agent_id",
-}
-
-
-def _parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
-    """Split YAML frontmatter from body.
-
-    Returns ``(metadata_dict, body_text)``.  If no frontmatter block is
-    found, metadata is empty and body is the original text unchanged.
-    Only the subset of keys in ``_METADATA_KEYS`` is extracted; unknown
-    keys are ignored so arbitrary frontmatter doesn't cause errors.
-    """
-    m = _FRONTMATTER_RE.match(text)
-    if not m:
-        return {}, text
-
-    meta: dict[str, str] = {}
-    for kv in _KV_RE.finditer(m.group(1)):
-        key = kv.group(1).strip().lower()
-        val = kv.group(2).strip().strip('"').strip("'")
-        if key in _METADATA_KEYS:
-            meta[key] = val
-
-    body = text[m.end() :]
-    return meta, body
 
 
 # ---------------------------------------------------------------------------
@@ -157,7 +118,7 @@ def _ingest_text_file(
     result: IngestResult,
 ) -> None:
     text = path.read_text(encoding="utf-8", errors="replace")
-    meta, body = _parse_frontmatter(text)
+    meta, body = frontmatter.read(text)
     body = body.strip()
     if not body:
         result.skipped += 1

@@ -5,8 +5,8 @@ What is in progress, what comes next, and the backlog. Finished work is not list
 ## Where things stand (9 Dec 2026)
 
 - **Released:** 0.8.0 (7 Dec 2026): `myelin reindex`; recall and store no longer fail with "Nothing found on disk" on Windows and macOS; a directory that 0.6.0 or older damaged is reported and not searched. `CHANGELOG.md` has the list.
-- **On `main`, not yet released:** `github-import --incremental` skips the commits it has read (#142); a vault written by `obsidian-export` is imported as the memories it was written from (#144); the command line as a package (#143) and the store as three classes (#137, #140, #141), no change in behaviour.
-- **Open branch:** `fix/export-agent-namespace` (a memory that belongs to one agent keeps its namespace through `export-md`, the Obsidian vault and `ingest`; this plan update).
+- **On `main`, not yet released:** three fixes to the commands that move memories in and out as files: `github-import --incremental` skips the commits it has read (#142), a vault written by `obsidian-export` is imported as the memories it was written from (#144), and a memory that belongs to one agent keeps its namespace through `export-md`, the Obsidian vault and `ingest` (#145). Also the command line as a package (#143) and the store as three classes (#137, #140, #141), no change in behaviour.
+- **Open branch:** `fix/header-reading` (`import-md` and `ingest` read the header of a note the way `obsidian-import` does; this plan update).
 
 ## Next up, in order
 
@@ -42,10 +42,9 @@ One branch and one PR into `main` per item.
      - ChromaDB's objects are typed `Any` in `hippocampus.py` and `chroma.py`, so mypy checks nothing in the code that broke most often.
      - Nothing stops growth: ruff has no size or complexity rule. (`SLF001`, private member access, is on for the package and the benchmarks since `refactor/public-record-access`.)
    - Proposed order for the structure, each its own `refactor:` PR with identical recall results:
-     1. A ratchet: ruff's `PLR0915` and `C901` set at today's worst values and lowered as functions are split.
+     1. **Next.** A ratchet: ruff's `PLR0915` and `C901` set at today's worst values and lowered as functions are split.
      2. The names (above) last, because they touch every file.
    - The commands that move memories in and out as files, found on 8 Dec 2026. No test ran `export`, `ingest`, `obsidian-export`, `obsidian-import` or `github-import` through the program; now every command has one (`tests/test_cli_transfer.py`), and writing them found two bugs. Each entry is its own PR:
-     - **Next.** Reading the `key: value` header of a note is `integrations/frontmatter.py` for the Obsidian importer. `import-md` (`cli/transfer.py`) and `ingest` (`integrations/ingest.py`) still have a pattern of their own that runs past the end of the line (a key with nothing after the colon takes the next line as its value) and reads a YAML list of tags as its first item. Move both to `frontmatter.read`.
      - An import cannot change a memory. Measured on 9 Dec 2026 with `obsidian-import`: a note in which one word was corrected is skipped as a near-duplicate, and a note with a sentence added is stored next to the original. The note's `id` is written by the exporter and ignored by the importer. Replacing the memory with that id would need a decision on what happens to its dates, pins and links.
      - A store that imported its own vault with 0.8.0 or older holds second copies of its memories, each with a `> [!info] Context` block at the end of its text. Nothing removes them. Since `fix/obsidian-round-trip` an export of such a store imports as clean text, in which the copies count as duplicates.
      - `export-md` and `import-md` read and write their files inside the command, while the other formats have an adapter in `integrations/`. Four commands open the record of incremental runs (`sync.db`) themselves; by the layout rule the engine should own it.
