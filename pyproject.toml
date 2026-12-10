@@ -78,10 +78,10 @@ select = ["E", "F", "I", "N", "UP", "RUF", "SLF001", "C901", "PLR0915"]
 # regression gate's `main`) carries a `noqa` until it is split.
 # tests/test_code_size.py does the same for the length of a module.
 [tool.ruff.lint.mccabe]
-max-complexity = 17  # cmd_stats
+max-complexity = 16  # RecallPipeline._score_candidates
 
 [tool.ruff.lint.pylint]
-max-statements = 63  # main of benchmarks/longmemeval/run.py; MemoryEngine.stats has 62
+max-statements = 63  # main of benchmarks/longmemeval/run.py; in the package 60
 
 [tool.ruff.lint.per-file-ignores]
 # Tests may look inside what they test.

@@ -22,6 +22,7 @@ from .backup import backup_data_dir
 from .config import MyelinSettings, settings
 from .models import MemoryMetadata, RecallResult, ScoreStep
 from .recall import HebbianTracker, find_lru, find_stale
+from .stats import breakdown
 
 # myelin.store, the reranker and myelin.integrations pull in chromadb and,
 # on first use, torch and sentence-transformers.  They are imported where
@@ -483,8 +484,6 @@ class MemoryEngine:
 
     def stats(self, project: str = "", agent_id: str = "") -> dict[str, Any]:
         """Aggregate KPI breakdown of the memory database."""
-        from collections import Counter
-
         hc = self.hippocampus
         net = self.neocortex
         hebb = self.hebbian
@@ -497,95 +496,19 @@ class MemoryEngine:
         if agent_id:
             all_meta = [m for m in all_meta if m.get("agent_id") == agent_id]
 
-        total = len(all_meta)
-        now = datetime.now(tz=UTC)
-
-        # --- counts by dimension ---
-        by_type: Counter[str] = Counter()
-        by_project: Counter[str] = Counter()
-        by_scope: Counter[str] = Counter()
-        by_region: Counter[str] = Counter()
-
-        # --- access health ---
-        cold = hot = lukewarm = 0
-
-        # --- age buckets (days since created_at) ---
-        age_lt7 = age_7_30 = age_30_90 = age_90_365 = age_over365 = 0
-
-        # --- decay candidates ---
-        decay_candidates = 0
-        max_idle = self.cfg.max_idle_days
-        min_acc = self.cfg.min_access_count
-
-        for m in all_meta:
-            mt = m.get("memory_type") or "unknown"
-            by_type[mt] += 1
-
-            proj = m.get("project") or "(none)"
-            by_project[proj] += 1
-
-            sc = m.get("scope") or "(none)"
-            by_scope[sc] += 1
-
-            region = m.get("ec_region") or "(none)"
-            by_region[region] += 1
-
-            acc = int(m.get("access_count") or 0)
-            if acc == 0:
-                cold += 1
-            elif acc == 1:
-                lukewarm += 1
-            else:
-                hot += 1
-
-            try:
-                created = datetime.fromisoformat(str(m["created_at"]))
-                if created.tzinfo is None:
-                    created = created.replace(tzinfo=UTC)
-                age_days = (now - created).days
-            except (KeyError, ValueError):
-                age_days = 0
-
-            if age_days < 7:
-                age_lt7 += 1
-            elif age_days < 30:
-                age_7_30 += 1
-            elif age_days < 90:
-                age_30_90 += 1
-            elif age_days < 365:
-                age_90_365 += 1
-            else:
-                age_over365 += 1
-
-            try:
-                last = datetime.fromisoformat(str(m["last_accessed"]))
-                if last.tzinfo is None:
-                    last = last.replace(tzinfo=UTC)
-                idle_days = (now - last).days
-            except (KeyError, ValueError):
-                idle_days = 0
-            if idle_days >= max_idle and acc < min_acc:
-                decay_candidates += 1
-
+        counts = breakdown(
+            all_meta,
+            now=datetime.now(tz=UTC),
+            max_idle_days=self.cfg.max_idle_days,
+            min_access_count=self.cfg.min_access_count,
+        )
         return {
-            "total": total,
+            "total": len(all_meta),
             "entity_count": net.entity_count(),
             "relationship_count": net.relationship_count(),
             "pinned_count": self.thalamus.pinned_count(),
             "hebbian": hebb.stats(),
-            "by_type": dict(by_type.most_common()),
-            "by_project": dict(by_project.most_common(10)),
-            "by_scope": dict(by_scope.most_common(10)),
-            "by_region": dict(by_region.most_common()),
-            "access": {"hot": hot, "lukewarm": lukewarm, "cold": cold},
-            "age": {
-                "<7d": age_lt7,
-                "7-30d": age_7_30,
-                "30-90d": age_30_90,
-                "90-365d": age_90_365,
-                ">1yr": age_over365,
-            },
-            "decay_candidates": decay_candidates,
+            **counts,
             "filter": {"project": project or None, "agent_id": agent_id or None},
         }
 
