@@ -1,9 +1,10 @@
-"""Ranking stages of recall that work on a list of candidates.
+"""Ranking stages of recall: what each does to a score.
 
-Each function takes the candidates of one recall and adjusts their scores
-(or drops some), without touching storage.  ``Hippocampus.recall`` decides
-which run and in what order; none of them sorts, so the caller controls
-where ties are settled.
+:func:`score_in_context` turns one search hit's similarity into its first
+score.  The other functions take the candidates of one recall and adjust
+their scores (or drop some).  None touches storage, and ``RecallPipeline``
+decides which run and in what order; none of them sorts, so the caller
+controls where ties are settled.
 """
 
 from __future__ import annotations
@@ -11,10 +12,11 @@ from __future__ import annotations
 import logging
 import math
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from ..models import RecallResult
-from .time_cells import memory_day, parse_temporal_reference
+from ..models import RecallResult, ScoreStep
+from ..store.entorhinal import detect_query_speakers, topic_overlap
+from .time_cells import memory_day, parse_temporal_reference, recency_boost
 
 if TYPE_CHECKING:
     from ..config import MyelinSettings
@@ -22,6 +24,112 @@ if TYPE_CHECKING:
     from .reranker import Neocortex
 
 logger = logging.getLogger(__name__)
+
+# A multiplication of the score and what the stage measured, if it is a number.
+Boost = tuple[float, float | None]
+
+
+def speakers_in_query(query: str, metas: list[dict[str, Any]]) -> list[str]:
+    """The speakers of the candidates' conversations that *query* names."""
+    all_speakers: set[str] = set()
+    for m in metas:
+        sp_raw = str(m.get("ec_speakers", ""))
+        if sp_raw:
+            all_speakers.update(s.strip() for s in sp_raw.split(",") if s.strip())
+    if all_speakers:
+        return detect_query_speakers(query, sorted(all_speakers))
+    return []
+
+
+def score_in_context(
+    similarity: float,
+    meta: dict[str, Any],
+    record_id: str,
+    *,
+    query_kws: list[str],
+    query_speakers: list[str],
+    gist_scores: dict[str, float],
+    ref_ordinal: int,
+    cfg: MyelinSettings,
+) -> tuple[float, list[ScoreStep]]:
+    """A search hit's score: its similarity times the context boosts.
+
+    The boosts are multiplicative and independent of each other: shared
+    topic keywords, a speaker the query names, a matching gist of the
+    memory's session, and a gentle preference for recent memories.
+    Returns the score and the step each boost that applied left behind.
+    """
+    score = similarity
+    steps = [ScoreStep("similarity", score)]
+    boosts: tuple[tuple[str, Boost | None], ...] = (
+        ("topic_overlap", _topic_overlap(meta, query_kws, cfg.entorhinal_boost)),
+        ("speaker", _named_speaker(meta, query_speakers, cfg.speaker_boost)),
+        ("gist", _session_gist(meta, record_id, gist_scores, cfg.perirhinal_boost)),
+        ("recency", _recency(meta, ref_ordinal, cfg.recency_half_life_days)),
+    )
+    for stage, boost in boosts:
+        if boost is not None:
+            factor, signal = boost
+            score *= factor
+            steps.append(ScoreStep(stage, score, signal))
+    return score, steps
+
+
+def _topic_overlap(
+    meta: dict[str, Any], query_kws: list[str], weight: float
+) -> Boost | None:
+    """Entorhinal re-ranking: boost by topic keyword overlap."""
+    if not query_kws:
+        return None
+    mem_topics_raw = str(meta.get("ec_topics", ""))
+    mem_kws = mem_topics_raw.split(",") if mem_topics_raw else []
+    overlap = topic_overlap(query_kws, mem_kws)
+    if overlap > 0:
+        return 1.0 + weight * overlap, overlap
+    return None
+
+
+def _named_speaker(
+    meta: dict[str, Any], query_speakers: list[str], weight: float
+) -> Boost | None:
+    """Source monitoring: when the query mentions a speaker, prefer chunks
+    where that speaker is present (the "who" coordinate of the context)."""
+    mem_speakers_raw = str(meta.get("ec_speakers", ""))
+    if not query_speakers or not mem_speakers_raw:
+        return None
+    mem_speakers = {s.strip().lower() for s in mem_speakers_raw.split(",")}
+    if any(qs.lower() in mem_speakers for qs in query_speakers):
+        return 1.0 + weight, None
+    return None
+
+
+def _session_gist(
+    meta: dict[str, Any], record_id: str, gist_scores: dict[str, float], weight: float
+) -> Boost | None:
+    """Perirhinal gist boost: session familiarity signal."""
+    if not gist_scores:
+        return None
+    pid = str(meta.get("parent_id", ""))
+    s_score = gist_scores.get(pid) or gist_scores.get(record_id, 0.0)
+    if s_score > 0:
+        return 1.0 + weight * s_score, s_score
+    return None
+
+
+def _recency(meta: dict[str, Any], ref_ordinal: int, half_life: int) -> Boost | None:
+    """Soft recency gradient: a gentle boost for newer memories.
+
+    Uses the session_date ordinal if available; this implements the temporal
+    context model's recency bias as a continuous signal rather than a step
+    function (time cells only fire on explicit temporal queries).  At most
+    about 10% for very recent memories, tapering to nothing for old ones.
+    """
+    if half_life > 0 and ref_ordinal > 0:
+        sess_ord = int(meta.get("session_date") or 0)
+        if sess_ord > 0:
+            r_boost = recency_boost(sess_ord, ref_ordinal, half_life)
+            return 1.0 + 0.1 * r_boost, r_boost
+    return None
 
 
 def sort_by_score(results: list[RecallResult]) -> None:

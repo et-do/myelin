@@ -16,11 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..config import MyelinSettings
 from ..models import Memory, MemoryMetadata, RecallResult, ScoreStep
-from ..store.entorhinal import (
-    detect_query_speakers,
-    extract_keywords,
-    topic_overlap,
-)
+from ..store.entorhinal import extract_keywords
 from .query_planner import plan as plan_query
 from .stages import (
     blend_with_reranker,
@@ -28,13 +24,14 @@ from .stages import (
     boost_shared_evidence,
     boost_time_window,
     limit_per_memory,
+    score_in_context,
     sort_by_score,
+    speakers_in_query,
 )
 from .time_cells import (
     has_relative_temporal_expression,
     naive_local,
     parse_temporal_reference,
-    recency_boost,
 )
 
 if TYPE_CHECKING:
@@ -43,6 +40,29 @@ if TYPE_CHECKING:
     from .reranker import Neocortex
 
 logger = logging.getLogger(__name__)
+
+# What gist injection reads of a chunk.
+_CHUNK_PARTS = ["documents", "metadatas", "embeddings"]
+
+
+def _with_lists(found: dict[str, Any]) -> dict[str, Any]:
+    """*found* as ChromaDB returned it, with an empty list for a missing part."""
+    return {
+        part: found[part] if found.get(part) is not None else []
+        for part in ("ids", *_CHUNK_PARTS)
+    }
+
+
+def _memory(record_id: str, content: str, chroma_meta: dict[str, Any]) -> Memory:
+    """The Memory of one stored chunk."""
+    return Memory(
+        id=record_id,
+        content=content,
+        metadata=MemoryMetadata.from_chroma(chroma_meta),
+        access_count=int(chroma_meta.get("access_count") or 0),
+        created_at=datetime.fromisoformat(str(chroma_meta["created_at"])),
+        last_accessed=datetime.fromisoformat(str(chroma_meta["last_accessed"])),
+    )
 
 
 def _matches_where(meta: dict[str, Any], where: dict[str, Any]) -> bool:
@@ -458,90 +478,33 @@ class RecallPipeline:
         memory's session, and a gentle preference for recent memories.
         """
         cfg = self._settings
-        result_ids = found["ids"][0]
-        result_docs = found["documents"][0]
         result_metas = found["metadatas"][0]
-        result_dists = found["distances"][0]
 
         # Reference ordinal for recency gradient (0 = disabled)
         ref_ordinal = reference_date.toordinal() if reference_date is not None else 0
 
-        # Source monitoring: detect known speakers mentioned in the query.
-        # Collect all unique speakers from retrieved chunks, then check
-        # which ones the query references.
+        # Source monitoring: which of the speakers in the retrieved chunks
+        # does the query name?
         query_speakers: list[str] = []
         if cfg.speaker_boost > 0:
-            all_speakers: set[str] = set()
-            for m in result_metas:
-                sp_raw = str(m.get("ec_speakers", ""))
-                if sp_raw:
-                    all_speakers.update(
-                        s.strip() for s in sp_raw.split(",") if s.strip()
-                    )
-            if all_speakers:
-                query_speakers = detect_query_speakers(query, sorted(all_speakers))
+            query_speakers = speakers_in_query(query, result_metas)
 
         results: list[RecallResult] = []
-        for i, doc in enumerate(result_docs):
-            chroma_meta = dict(result_metas[i])
-            score = 1.0 - result_dists[i]  # cosine distance → similarity
-            steps = [ScoreStep("similarity", score)]
-
-            # Entorhinal re-ranking: boost by topic keyword overlap
-            if query_kws:
-                mem_topics_raw = str(chroma_meta.get("ec_topics", ""))
-                mem_kws = mem_topics_raw.split(",") if mem_topics_raw else []
-                overlap = topic_overlap(query_kws, mem_kws)
-                if overlap > 0:
-                    score *= 1.0 + cfg.entorhinal_boost * overlap
-                    steps.append(ScoreStep("topic_overlap", score, overlap))
-
-            # Source monitoring boost: when the query mentions a speaker,
-            # prefer chunks where that speaker is present (the "who"
-            # coordinate in the EC context system).
-            if query_speakers:
-                mem_speakers_raw = str(chroma_meta.get("ec_speakers", ""))
-                if mem_speakers_raw:
-                    mem_speakers = {
-                        s.strip().lower() for s in mem_speakers_raw.split(",")
-                    }
-                    for qs in query_speakers:
-                        if qs.lower() in mem_speakers:
-                            score *= 1.0 + cfg.speaker_boost
-                            steps.append(ScoreStep("speaker", score))
-                            break
-
-            # Perirhinal gist boost: session familiarity signal
-            if gist_scores:
-                pid = str(chroma_meta.get("parent_id", ""))
-                s_score = gist_scores.get(pid) or gist_scores.get(result_ids[i], 0.0)
-                if s_score > 0:
-                    score *= 1.0 + cfg.perirhinal_boost * s_score
-                    steps.append(ScoreStep("gist", score, s_score))
-
-            # Soft recency gradient: gentle boost for newer memories.
-            # Uses the session_date ordinal if available; this implements
-            # the temporal context model's recency bias as a continuous
-            # signal rather than a step function (time cells only fire
-            # on explicit temporal queries).
-            half_life = cfg.recency_half_life_days
-            if half_life > 0 and ref_ordinal > 0:
-                sess_ord = int(chroma_meta.get("session_date") or 0)
-                if sess_ord > 0:
-                    r_boost = recency_boost(sess_ord, ref_ordinal, half_life)
-                    # Apply as gentle multiplicative factor: max ~10% boost
-                    # for very recent memories tapering to ~0% for old ones
-                    score *= 1.0 + 0.1 * r_boost
-                    steps.append(ScoreStep("recency", score, r_boost))
-
-            memory = Memory(
-                id=result_ids[i],
-                content=doc,
-                metadata=MemoryMetadata.from_chroma(chroma_meta),
-                access_count=int(chroma_meta.get("access_count") or 0),
-                created_at=datetime.fromisoformat(str(chroma_meta["created_at"])),
-                last_accessed=datetime.fromisoformat(str(chroma_meta["last_accessed"])),
+        for record_id, doc, meta, distance in zip(
+            found["ids"][0], found["documents"][0], result_metas, found["distances"][0]
+        ):
+            chroma_meta = dict(meta)
+            score, steps = score_in_context(
+                1.0 - distance,  # cosine distance → similarity
+                chroma_meta,
+                record_id,
+                query_kws=query_kws,
+                query_speakers=query_speakers,
+                gist_scores=gist_scores,
+                ref_ordinal=ref_ordinal,
+                cfg=cfg,
             )
+            memory = _memory(record_id, doc, chroma_meta)
             results.append(RecallResult(memory=memory, score=score, steps=steps))
         return results
 
@@ -575,140 +538,45 @@ class RecallPipeline:
         if not candidate_pids:
             return
         pid_list = list(candidate_pids)
-        includes: list[str] = ["documents", "metadatas", "embeddings"]
 
         # --- Batch 1: session-level gists (parent_id filter) ---
-        or_clauses = [{"parent_id": pid} for pid in pid_list]
-        parent_where: dict[str, Any] = (
-            {"$or": or_clauses} if len(or_clauses) > 1 else or_clauses[0]
-        )
-        if base_where:
-            parent_where = {"$and": [parent_where, base_where]}
-
-        try:
-            batch_results = self._chroma.memories.get(
-                where=parent_where,
-                include=includes,
-            )
-        except Exception:
-            logger.debug(
-                "Batch gist parent_id lookup failed",
-                exc_info=True,
-            )
-            batch_results = {
-                "ids": [],
-                "documents": [],
-                "metadatas": [],
-                "embeddings": [],
-            }
-
-        # Group batch results by parent_id
-        found_pids: set[str] = set()
+        sessions = self._chunks_of_sessions(pid_list, base_where)
         pid_chunks: dict[str, list[int]] = {}
-        b_ids = batch_results["ids"]
-        b_metas = batch_results["metadatas"] or []
-        for i, meta in enumerate(b_metas):
+        for i, meta in enumerate(sessions["metadatas"]):
             pid = str(meta.get("parent_id", ""))
             if pid in candidate_pids:
-                found_pids.add(pid)
                 pid_chunks.setdefault(pid, []).append(i)
 
         # --- Batch 2: per-chunk gist fallback for missing pids ---
-        missing_pids = [p for p in pid_list if p not in found_pids]
-        fallback_results: dict[str, Any] | None = None
-        if missing_pids:
-            try:
-                fallback_results = self._chroma.memories.get(
-                    ids=missing_pids,
-                    include=includes,
-                )
-            except Exception:
-                logger.debug(
-                    "Batch gist ID fallback failed",
-                    exc_info=True,
-                )
+        missing_pids = [p for p in pid_list if p not in pid_chunks]
+        singles = self._chunks_by_id(missing_pids) if missing_pids else None
 
         # --- Inject best chunk per pid ---
-        b_docs = (
-            batch_results["documents"] if batch_results["documents"] is not None else []
-        )
-        b_embs = (
-            batch_results["embeddings"]
-            if batch_results["embeddings"] is not None
-            else []
-        )
-
         for pid in pid_list:
-            g_score = gist_scores.get(pid, 0.0)
             if pid in pid_chunks:
                 # Session-level: pick closest chunk to query
-                indices = pid_chunks[pid]
-                best = self._pick_best_chunk(
-                    indices,
-                    b_ids,
-                    b_docs,
-                    b_embs,
-                    b_metas,
-                    embedding,
-                    existing_ids,
-                )
-            elif fallback_results and pid in (fallback_results["ids"] or []):
+                source, indices = sessions, pid_chunks[pid]
+            elif singles and pid in singles["ids"]:
                 # Per-chunk gist: direct ID match
-                fb_idx = fallback_results["ids"].index(pid)
-                if base_where:
-                    fb_meta = fallback_results["metadatas"]
-                    assert fb_meta is not None
-                    if not _matches_where(dict(fb_meta[fb_idx]), base_where):
-                        continue
-                fb_docs = (
-                    fallback_results["documents"]
-                    if fallback_results["documents"] is not None
-                    else []
-                )
-                fb_embs = (
-                    fallback_results["embeddings"]
-                    if fallback_results["embeddings"] is not None
-                    else []
-                )
-                fb_metas = (
-                    fallback_results["metadatas"]
-                    if fallback_results["metadatas"] is not None
-                    else []
-                )
-                best = self._pick_best_chunk(
-                    [fb_idx],
-                    fallback_results["ids"],
-                    fb_docs,
-                    fb_embs,
-                    fb_metas,
-                    embedding,
-                    existing_ids,
-                )
+                source, indices = singles, [singles["ids"].index(pid)]
+                if base_where and not _matches_where(
+                    dict(source["metadatas"][indices[0]]), base_where
+                ):
+                    continue
             else:
                 continue
 
+            best = self._pick_best_chunk(indices, source, embedding, existing_ids)
             if best is None:
                 continue
-            idx, best_sim, source = best
-            src_ids = source["ids"]
-            src_docs = source["documents"]
-            src_metas = source["metadatas"]
-            chroma_meta = dict(src_metas[idx])
-            mem = Memory(
-                id=src_ids[idx],
-                content=src_docs[idx],
-                metadata=MemoryMetadata.from_chroma(chroma_meta),
-                access_count=int(
-                    chroma_meta.get("access_count") or 0,
-                ),
-                created_at=datetime.fromisoformat(
-                    str(chroma_meta["created_at"]),
-                ),
-                last_accessed=datetime.fromisoformat(
-                    str(chroma_meta["last_accessed"]),
-                ),
-            )
+            idx, best_sim = best
+            g_score = gist_scores.get(pid, 0.0)
             score = best_sim * (1.0 + g_score)
+            mem = _memory(
+                source["ids"][idx],
+                source["documents"][idx],
+                dict(source["metadatas"][idx]),
+            )
             recall_results.append(
                 RecallResult(
                     memory=mem,
@@ -717,37 +585,58 @@ class RecallPipeline:
                 ),
             )
 
+    def _chunks_of_sessions(
+        self, parent_ids: list[str], base_where: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        """Every chunk of the sessions *parent_ids*, with its vector.
+
+        One ``$or`` query; nothing when it fails.
+        """
+        or_clauses = [{"parent_id": pid} for pid in parent_ids]
+        parent_where: dict[str, Any] = (
+            {"$or": or_clauses} if len(or_clauses) > 1 else or_clauses[0]
+        )
+        if base_where:
+            parent_where = {"$and": [parent_where, base_where]}
+        try:
+            found = self._chroma.memories.get(where=parent_where, include=_CHUNK_PARTS)
+        except Exception:
+            logger.debug("Batch gist parent_id lookup failed", exc_info=True)
+            found = {"ids": []}
+        return _with_lists(found)
+
+    def _chunks_by_id(self, ids: list[str]) -> dict[str, Any] | None:
+        """The chunks *ids*, with their vectors: the gists of single chunks."""
+        try:
+            found = self._chroma.memories.get(ids=ids, include=_CHUNK_PARTS)
+        except Exception:
+            logger.debug("Batch gist ID fallback failed", exc_info=True)
+            return None
+        return _with_lists(found)
+
     @staticmethod
     def _pick_best_chunk(
         indices: list[int],
-        ids: list[str],
-        docs: list[str],
-        embs: list[list[float]],
-        metas: list[dict[str, Any]],
+        chunks: dict[str, Any],
         query_emb: list[float],
         skip_ids: set[str],
-    ) -> tuple[int, float, dict[str, Any]] | None:
-        """Pick the chunk closest to query_emb from the given indices.
+    ) -> tuple[int, float] | None:
+        """The one of *chunks* at *indices* that is closest to *query_emb*.
 
-        Returns (best_index, similarity, source_dict) or None.
+        Returns its index and similarity, or None when all are in *skip_ids*.
         """
         best_idx = -1
         best_sim = -1.0
         for i in indices:
-            if ids[i] in skip_ids:
+            if chunks["ids"][i] in skip_ids:
                 continue
-            sim = sum(a * b for a, b in zip(query_emb, embs[i]))
+            sim = sum(a * b for a, b in zip(query_emb, chunks["embeddings"][i]))
             if sim > best_sim:
                 best_sim = sim
                 best_idx = i
         if best_idx < 0:
             return None
-        source = {
-            "ids": ids,
-            "documents": docs,
-            "metadatas": metas,
-        }
-        return best_idx, best_sim, source
+        return best_idx, best_sim
 
     # ------------------------------------------------------------------
     # Helpers
