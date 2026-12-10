@@ -23,7 +23,18 @@
     // listed as safe.  Without that `pre-commit install` fails and ends the setup.
     // It is listed in the system configuration: ~/.gitconfig is the user's, and
     // VS Code copies it from the host.
-    "postCreateCommand": "sudo chown vscode:vscode .venv /home/vscode/.claude /home/vscode/.myelin-dev && sudo git config --system --add safe.directory ${containerWorkspaceFolder} && UV_LINK_MODE=copy uv sync --extra dev && uv run pre-commit install",
+    "postCreateCommand": "sudo chown -R vscode:vscode .venv /home/vscode/.claude /home/vscode/.myelin-dev && sudo git config --system --add safe.directory ${containerWorkspaceFolder} && UV_LINK_MODE=copy uv sync --extra dev && uv run pre-commit install",
+    // The three volumes are shared by every container opened from a folder
+    // called "myelin", and the container's user does not have the same id in
+    // all of them: 1000 when the folder is on Windows or macOS, the id of the
+    // host's user when it is on Linux or in WSL.  So a container takes the
+    // volumes over, with everything in them, each time it starts (under a
+    // second).  Use one such container at a time: the other one loses access
+    // until it starts again.
+    "postStartCommand": "sudo chown -R vscode:vscode ${containerWorkspaceFolder}/.venv /home/vscode/.claude /home/vscode/.myelin-dev",
+    // The window connects only after that: Claude Code and the repository's
+    // MCP server read those volumes as soon as it opens.
+    "waitFor": "postStartCommand",
     // HF_TOKEN and OPENAI_API_KEY come from the host (the benchmarks use them).
     // PATH puts the checkout's own commands first, so `myelin`, `pytest` and
     // `ruff` in a terminal are the ones `uv sync` installed into .venv.

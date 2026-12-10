@@ -10,6 +10,8 @@ The repo includes a Dev Container that sets up everything automatically:
 2. "Reopen in Container" when prompted (or `Ctrl+Shift+P` → "Dev Containers: Reopen in Container")
 3. The container installs dependencies, pre-commit hooks, and VS Code extensions automatically
 
+On Windows, a clone inside WSL is much faster than one on the Windows drive: the container reads the repository's files about 60 times faster. The container keeps `.venv`, Claude Code's history and the dev memory store in Docker volumes named after the folder, so a clone on the Windows drive and one in WSL share them as long as both folders are called `myelin`. Open one of the two at a time: each container takes the volumes over when it starts.
+
 ### Manual Setup
 
 ```bash
