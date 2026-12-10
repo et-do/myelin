@@ -311,6 +311,7 @@ myelin/               # Core library
     serve.py          # Graph data builder + HTTP server
     graph.html        # 3-tab SPA (Graph | Overview | Memories)
   engine.py           # MemoryEngine: owns every store; all operations live here
+  stats.py            # The counts behind `myelin stats`
   mcp.py              # MCP server: exposes the engine as tools
   cli/                # The `myelin` program: runs engine operations from the terminal
     command.py        # How a command and its arguments are declared

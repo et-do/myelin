@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from typing import Any
 
 from ..engine import MemoryEngine
 from .command import JSON, Commands, arg
@@ -70,25 +71,41 @@ def cmd_stats(args: argparse.Namespace, engine: MemoryEngine) -> None:
         print(json.dumps(d, indent=2))
         return
 
-    def sep(char: str = "═") -> None:
-        print(_DIM + char * 60 + _RESET)
-
     print()
-    sep()
+    _rule()
     title = "  MYELIN MEMORY STATS"
     if d["filter"]["project"]:
         title += f"  {_DIM}[project={d['filter']['project']}]{_RESET}"
     if d["filter"]["agent_id"]:
         title += f"  {_DIM}[agent={d['filter']['agent_id']}]{_RESET}"
     print(_BOLD + _CYAN + title + _RESET)
-    sep()
+    _rule()
+    _print_summary(d)
 
-    # ── Summary ──────────────────────────────────────────────────────
-    total = d["total"]
+    if d["total"] == 0:
+        print()
+        print(f"  {_DIM}No memories found.{_RESET}")
+        print()
+        _rule()
+        return
+
+    _print_breakdowns(d, one_project=bool(args.project))
+    _print_decay(d["decay_candidates"])
+    print()
+    _rule()
+    print()
+
+
+def _rule() -> None:
+    print(_DIM + "═" * 60 + _RESET)
+
+
+def _print_summary(d: dict[str, Any]) -> None:
+    """How much there is of everything, one number per line."""
     hebb = d["hebbian"]
     print()
     cols = [
-        ("Memories", str(total), _GREEN),
+        ("Memories", str(d["total"]), _GREEN),
         ("Entities", str(d["entity_count"]), _CYAN),
         ("Relationships", str(d["relationship_count"]), _CYAN),
         ("Pinned", str(d["pinned_count"]), _YELLOW),
@@ -103,53 +120,40 @@ def cmd_stats(args: argparse.Namespace, engine: MemoryEngine) -> None:
             f"{_DIM}{hebb['avg_weight']:.4f}  max {hebb['max_weight']:.4f}{_RESET}"
         )
 
-    if total == 0:
-        print()
-        print(f"  {_DIM}No memories found.{_RESET}")
-        print()
-        sep()
-        return
 
-    # ── By Memory Type ───────────────────────────────────────────────
-    _header("Memory Type", 60)
-    for mt, count in d["by_type"].items():
-        _row(mt, count, total)
+def _section(title: str, counts: dict[str, int], total: int) -> None:
+    """A heading and one bar per entry of *counts*."""
+    _header(title, 60)
+    for label, count in counts.items():
+        _row(label, count, total)
 
-    # ── By Project ───────────────────────────────────────────────────
-    if not args.project and len(d["by_project"]) > 1:
-        _header("Top Projects", 60)
-        for proj, count in d["by_project"].items():
-            _row(proj, count, total)
 
-    # ── By Scope ─────────────────────────────────────────────────────
+def _print_breakdowns(d: dict[str, Any], *, one_project: bool) -> None:
+    """The memories by type, project, scope, domain, access and age."""
+    total = d["total"]
+    _section("Memory Type", d["by_type"], total)
+    if not one_project and len(d["by_project"]) > 1:
+        _section("Top Projects", d["by_project"], total)
     if len(d["by_scope"]) > 1:
-        _header("Top Scopes", 60)
-        for sc, count in d["by_scope"].items():
-            _row(sc, count, total)
-
-    # ── By Region (entorhinal context) ───────────────────────────────
-    non_none_regions = {k: v for k, v in d["by_region"].items() if k != "(none)"}
-    if non_none_regions:
-        _header("Knowledge Domains", 60)
-        for region, count in d["by_region"].items():
-            _row(region, count, total)
-
-    # ── Access Health ────────────────────────────────────────────────
+        _section("Top Scopes", d["by_scope"], total)
+    # By region (entorhinal context), when any memory has one
+    if any(region != "(none)" for region in d["by_region"]):
+        _section("Knowledge Domains", d["by_region"], total)
     acc = d["access"]
-    _header("Access Health", 60)
-    _row("hot  (≥2 recalls)", acc["hot"], total)
-    _row("warm (1 recall)", acc["lukewarm"], total)
-    _row("cold (never)", acc["cold"], total)
+    _section(
+        "Access Health",
+        {
+            "hot  (≥2 recalls)": acc["hot"],
+            "warm (1 recall)": acc["lukewarm"],
+            "cold (never)": acc["cold"],
+        },
+        total,
+    )
+    _section("Memory Age", d["age"], total)
 
-    # ── Age Distribution ─────────────────────────────────────────────
-    age = d["age"]
-    _header("Memory Age", 60)
-    for bucket, count in age.items():
-        _row(bucket, count, total)
 
-    # ── Decay ────────────────────────────────────────────────────────
+def _print_decay(cands: int) -> None:
     print()
-    cands = d["decay_candidates"]
     if cands == 0:
         dc_str = _GREEN + "0 decay candidates" + _RESET
     else:
@@ -161,6 +165,3 @@ def cmd_stats(args: argparse.Namespace, engine: MemoryEngine) -> None:
             + f" decay candidates  {_DIM}(run `myelin decay` to prune){_RESET}"
         )
     print(f"  {dc_str}")
-    print()
-    sep()
-    print()
