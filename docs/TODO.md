@@ -5,8 +5,8 @@ What is in progress, what comes next, and the backlog. Finished work is not list
 ## Where things stand (9 Dec 2026)
 
 - **Released:** 0.8.0 (7 Dec 2026): `myelin reindex`; recall and store no longer fail with "Nothing found on disk" on Windows and macOS; a directory that 0.6.0 or older damaged is reported and not searched. `CHANGELOG.md` has the list.
-- **On `main`, not yet released:** four fixes to the commands that move memories in and out as files: `github-import --incremental` skips the commits it has read (#142), a vault written by `obsidian-export` is imported as the memories it was written from (#144), a memory that belongs to one agent keeps its namespace through `export-md`, the Obsidian vault and `ingest` (#145), and `import-md` and `ingest` read a note's header whole (#146). Also the command line as a package (#143), the store as three classes (#137, #140, #141) and the Obsidian exporter as a function per note and page (#149) and the store path and `debug-recall` split into their steps (#150) and the counts behind `myelin stats` as a module of their own (#151), no change in behaviour.
-- **Open branch:** `refactor/recall-scoring` (the context boosts of recall as stage functions, gist injection split into its steps; the size limits lowered; this plan update).
+- **On `main`, not yet released:** four fixes to the commands that move memories in and out as files: `github-import --incremental` skips the commits it has read (#142), a vault written by `obsidian-export` is imported as the memories it was written from (#144), a memory that belongs to one agent keeps its namespace through `export-md`, the Obsidian vault and `ingest` (#145), and `import-md` and `ingest` read a note's header whole (#146). Also the command line as a package (#143), the store as three classes (#137, #140, #141) and the Obsidian exporter as a function per note and page (#149) and the store path and `debug-recall` split into their steps (#150), the counts behind `myelin stats` as a module of their own (#151) and the context boosts of recall as stage functions (#152), no change in behaviour.
+- **Open branch:** `chore/devcontainer-shared-volumes` (a container opened from a WSL folder can use the volumes that one opened from the Windows drive created, and the other way round).
 
 ## Next up, in order
 
@@ -132,7 +132,7 @@ One branch and one PR into `main` per item.
 
 ## Housekeeping on the maintainer's machine
 
-- [ ] The working copy is still on the Windows drive (slow file access from the container). Move it to the WSL filesystem: fresh clone, copy `.env` and benchmark data across.
+- [ ] The working copy on the Windows drive is slow: the container reads its files about 60 times slower than its own disk (measured 10 Dec 2026). A clone in WSL exists since that day (`~/GitHub/myelin`, with `.env` and the benchmark data copied over). Its container could not read the shared volumes, because the container's user has the WSL user's id (1001) there and 1000 when opened from Windows; since `chore/devcontainer-shared-volumes` each container takes the volumes over when it starts. Left to do: rebuild both containers once, then work from the WSL clone and keep the Windows folder only as long as it is wanted.
 - [ ] Delete local leftovers: `.claude-backup/` and the old stash on `feat/core-unit-tests`. (`dist/`, 299 MB of builds from April 2026, was removed on 5 Dec 2026.)
 - [x] The repo's own `myelin` server (`.mcp.json`) works in Claude Code since 5 Dec 2026: approved in `.claude/settings.local.json`, and a new conversation stored and recalled a memory through it. A conversation that was already open picks it up after `Developer: Reload Window` (confirmed the same day). The "Start" link VS Code shows inside `.mcp.json` belongs to VS Code's own agent feature and fails with "session runtime has not been created"; it is not needed.
 
