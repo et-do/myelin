@@ -351,6 +351,14 @@ uv run python -m benchmarks.longmemeval.score \
 
 Use `longmemeval_s_cleaned.json`, the set the README reports: every question comes with about 50 sessions to search. `longmemeval_oracle.json` holds only the sessions that contain the answer, so a retrieval score on it says nothing.
 
+The 500 questions take about two and a half hours from cached vectors and much longer without. Build the cache once (about two hours):
+
+```bash
+uv run python -m benchmarks.longmemeval.cache benchmarks/longmemeval/data/longmemeval_s_cleaned.json
+```
+
+It holds the vector of every chunk and summary. The runner uses it when it is there and refuses it, with a message, once chunking or summarising no longer gives what the cache was built from; build it again then.
+
 ### LoCoMo
 
 ```bash

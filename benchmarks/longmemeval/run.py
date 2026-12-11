@@ -49,9 +49,10 @@ from myelin.store.chunking import chunk  # noqa: E402
 from myelin.store.consolidation import extract_entities  # noqa: E402
 from myelin.store.hippocampus import Hippocampus  # noqa: E402
 from myelin.store.neocortex import SemanticNetwork  # noqa: E402
-from myelin.store.perirhinal import summarise  # noqa: E402
 from myelin.store.prefrontal import classify_memory_type  # noqa: E402
 from myelin.store.records import EmbeddedMemory  # noqa: E402
+
+from .cache import probe_digest  # noqa: E402
 
 
 class _ThreadSafeEmbedder:
@@ -220,6 +221,14 @@ def load_cache(data_file: str) -> CacheData | None:
             f"chunk_overlap_chars: cache={index.get('chunk_overlap_chars')} "
             f"vs config={cfg.chunk_overlap_chars}"
         )
+    probe = index.get("probe")
+    if probe is None:
+        mismatches.append("built before the cache kept a check of its own contents")
+    elif probe_digest(probe["texts"], cfg) != probe["digest"]:
+        mismatches.append(
+            "chunking or summarising has changed since: the cached vectors "
+            "belong to other chunks and summaries than the code makes now"
+        )
     if mismatches:
         print("WARNING: Cache config mismatch — rebuild with cache.py!")
         for m in mismatches:
@@ -305,9 +314,9 @@ def run_instance_cached(
             hc.store(text, metadata)
             continue
 
-        # The summary uses the same heuristic as store(); its vector and the
-        # chunks' come from the cache.
-        gist = summarise(text)
+        # The summary and its vector come from the cache, like the chunks'
+        # vectors; load_cache has checked that the code still makes the same.
+        gist = cache_index["gists"][session_cache["gist_idx"]]
         prepared.append(
             EmbeddedMemory(
                 segments=segments,
