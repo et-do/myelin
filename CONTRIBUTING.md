@@ -340,13 +340,15 @@ benchmarks/           # LongMemEval, LoCoMo, regression gate
 bash benchmarks/longmemeval/download_data.sh
 
 uv run python -m benchmarks.longmemeval.run \
-    benchmarks/longmemeval/data/longmemeval_oracle.json \
-    benchmarks/longmemeval/output/myelin_oracle.jsonl 5 4
+    benchmarks/longmemeval/data/longmemeval_s_cleaned.json \
+    benchmarks/longmemeval/output/myelin_s.jsonl 5 4
 
 uv run python -m benchmarks.longmemeval.score \
-    benchmarks/longmemeval/data/longmemeval_oracle.json \
-    benchmarks/longmemeval/output/myelin_oracle_YYYYMMDD_HHMMSS.jsonl
+    benchmarks/longmemeval/data/longmemeval_s_cleaned.json \
+    benchmarks/longmemeval/output/myelin_s_YYYYMMDD_HHMMSS.jsonl
 ```
+
+Use `longmemeval_s_cleaned.json`, the set the README reports: every question comes with about 50 sessions to search. `longmemeval_oracle.json` holds only the sessions that contain the answer, so a retrieval score on it says nothing.
 
 ### LoCoMo
 

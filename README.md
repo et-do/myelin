@@ -33,7 +33,7 @@
   </p>
 
   <p>
-    <strong>98.2% Recall@5 on LongMemEval</strong> — beats GPT-4o-based systems using only local 22M-parameter models.
+    <strong>98.2% retrieval Recall@5 on LongMemEval</strong> — with two local 22M-parameter models and no LLM calls.
   </p>
 </div>
 
@@ -66,7 +66,7 @@
 - **Self-organizing** — auto-classifies memory types (decisions, procedures, events), auto-infers recall filters, auto-prunes stale knowledge
 - **Private and local** — all data stays on your machine (or your team's server). No API keys. No cloud dependency. No data leaving your network.
 - **Gets better with use** — frequently co-recalled memories strengthen their association ([Hebbian learning](#post-recall)). The more you use it, the better recall gets.
-- **98.2% Recall@5 on LongMemEval** — beats LLM-based systems using only local 22M-parameter models
+- **98.2% retrieval Recall@5 on LongMemEval** — with two local 22M-parameter models and no LLM calls ([what that measures](#benchmark-results))
 
 ---
 
@@ -383,20 +383,26 @@ sessions and is shared by every AI tool connected to it.
 
 ## Benchmark Results
 
+These are **retrieval** scores: was a session that holds the answer among the top results? Myelin returns memories and writes no answers, so these are not the answer-accuracy figures (one model answers, another judges) that most memory systems publish for the same datasets, and the two kinds of number cannot be compared. Three more things to know when reading them:
+
+- **Measured in April 2026, on v0.1.** The full sets have not been run again since. Before every release the regression gate runs a fixed subset (54 LongMemEval and 304 LoCoMo questions, 98.2% and 90.5% R@5 when the baseline was taken) and fails on a drop of more than two points in any category.
+- **No held-out questions.** The ranking was developed against these same questions, so expect less on other data.
+- **Small haystacks.** A LongMemEval_S question has about 50 sessions to search. A LoCoMo conversation has 19 to 32, so R@10 and R@20 there cover from a third to all of them: R@5 is the figure to look at.
+
 ### LongMemEval_S — 500 questions, zero LLM calls
 
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) (ICLR 2025) tests long-term conversational memory: can the system find the right conversation session given a natural-language question? **R@k** measures whether *any* ground-truth session appears in the top-k results (binary hit).
 
-| Metric | Myelin | MemPalace (GPT-4o) |
+| Metric | Myelin | MemPalace raw mode (as published) |
 |--------|--------|---------------------|
 | **R@1** | **91.2%** | — |
 | **R@3** | **98.0%** | — |
 | **R@5** | **98.2%** | 96.6% |
 | **R@10** | **98.2%** | — |
 | **NDCG@5** | **95.2%** | — |
-| LLM calls | 0 | requires GPT-4o |
+| LLM calls | 0 | 0 |
 
-98.2% R@5 (491/500 questions) using only local models — no LLM calls. Exceeds MemPalace's 96.6% R@5 which relies on GPT-4o.
+98.2% R@5 (491/500 questions) using only local models — no LLM calls. MemPalace publishes 96.6% on the same metric for its raw mode, which makes no LLM calls either.
 
 #### Per-Category Breakdown
 
@@ -440,7 +446,7 @@ sessions and is shared by every AI tool connected to it.
 
 ### Methodology
 
-- **LongMemEval**: [LongMemEval_S cleaned](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned) — 500 questions, 6 categories (ICLR 2025). Oracle mode, chunks deduplicated to sessions.
+- **LongMemEval**: [LongMemEval_S cleaned](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned) — 500 questions, 6 categories (ICLR 2025), each with its own haystack of about 50 sessions. Retrieved chunks are counted once per session.
 - **LoCoMo**: 10 conversations, 1,986 QA pairs. R@k = fraction of evidence sessions found in top-k.
 - **Latency**: `pytest-benchmark` micro-timings, ephemeral ChromaDB, warm models, 8-core CPU, no GPU, n=100–1000 memories. Run `uv run pytest tests/benchmarks/test_latency.py -p no:xdist --override-ini="addopts="` to reproduce.
 - **Models**: `all-MiniLM-L6-v2` (22M params) + `cross-encoder/ms-marco-MiniLM-L-6-v2` (22M params)
