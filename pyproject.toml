@@ -77,10 +77,10 @@ select = ["E", "F", "I", "N", "UP", "RUF", "SLF001", "C901", "PLR0915"]
 # it to the next worst.  tests/test_code_size.py does the same for the length
 # of a module.
 [tool.ruff.lint.mccabe]
-max-complexity = 11  # _recall_impl, _recall_single and the three GitHub importers
+max-complexity = 11  # _recall_impl and _recall_single in recall/pipeline.py
 
 [tool.ruff.lint.pylint]
-max-statements = 55  # build_cache in benchmarks/longmemeval/cache.py; the package is within 50
+max-statements = 54  # main of benchmarks/longmemeval/experiment.py; all else is within 50
 
 [tool.ruff.lint.per-file-ignores]
 # Tests may look inside what they test.

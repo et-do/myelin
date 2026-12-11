@@ -21,6 +21,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 # Load .env before any HF/torch imports
 _env_path = Path(__file__).resolve().parents[2] / ".env"
@@ -44,29 +45,27 @@ def flatten_session(session: list[dict[str, str]]) -> str:
     return "\n".join(f"{turn['role']}: {turn['content']}" for turn in session)
 
 
-def build_cache(data_file: str) -> Path:
-    """Build an embedding cache for all unique sessions in *data_file*.
+Session = list[dict[str, str]]
 
-    Returns the path to the generated index JSON file.
-    """
-    data_path = Path(data_file)
-    data = json.loads(data_path.read_text())
-    cfg = MyelinSettings()
 
-    # ------------------------------------------------------------------
-    # 1. Collect unique sessions (preserving insertion order)
-    # ------------------------------------------------------------------
-    unique_sessions: dict[str, list[dict[str, str]]] = {}
+def _unique_sessions(data: list[dict[str, Any]]) -> dict[str, Session]:
+    """Every session of *data* once, by its id, in the order they first appear."""
+    unique_sessions: dict[str, Session] = {}
     for inst in data:
         for sid, sess in zip(inst["haystack_session_ids"], inst["haystack_sessions"]):
             if sid not in unique_sessions:
                 unique_sessions[sid] = sess
+    return unique_sessions
 
-    print(f"Unique sessions: {len(unique_sessions)}")
 
-    # ------------------------------------------------------------------
-    # 2. Flatten + chunk every session
-    # ------------------------------------------------------------------
+def _chunk_sessions(
+    unique_sessions: dict[str, Session], cfg: MyelinSettings
+) -> tuple[list[str], list[str], dict[str, dict[str, object]]]:
+    """Flatten and chunk every session.
+
+    Returns all chunks, one gist text per session, and for each session id
+    where its chunks and its gist are in those two lists.
+    """
     all_chunks: list[str] = []
     all_gist_texts: list[str] = []
     index: dict[str, dict[str, object]] = {}
@@ -97,15 +96,13 @@ def build_cache(data_file: str) -> Path:
                 f"— {elapsed:.0f}s, ETA {eta:.0f}s",
                 flush=True,
             )
+    return all_chunks, all_gist_texts, index
 
-    print(f"Total chunks: {len(all_chunks)}")
-    print(f"Gists generated: {len(all_gist_texts)}")
 
-    # ------------------------------------------------------------------
-    # 3. Batch-encode all chunks + gists
-    # ------------------------------------------------------------------
-    model = SentenceTransformer(cfg.embedding_model)
-
+def _encode(
+    model: Any, all_chunks: list[str], all_gist_texts: list[str]
+) -> tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]]:
+    """Batch-encode the chunks and the gists; a session without a gist gets zeros."""
     t0 = time.time()
     print("Encoding chunks...")
     chunk_embeddings = model.encode(all_chunks, show_progress_bar=True, batch_size=256)
@@ -126,6 +123,27 @@ def build_cache(data_file: str) -> Path:
             gist_embeddings[i] = emb
         t_gists = time.time() - t0
         print(f"  {len(non_empty)} gists in {t_gists:.1f}s")
+    return chunk_embeddings, gist_embeddings
+
+
+def build_cache(data_file: str) -> Path:
+    """Build an embedding cache for all unique sessions in *data_file*.
+
+    Returns the path to the generated index JSON file.
+    """
+    data_path = Path(data_file)
+    data = json.loads(data_path.read_text())
+    cfg = MyelinSettings()
+
+    unique_sessions = _unique_sessions(data)
+    print(f"Unique sessions: {len(unique_sessions)}")
+
+    all_chunks, all_gist_texts, index = _chunk_sessions(unique_sessions, cfg)
+    print(f"Total chunks: {len(all_chunks)}")
+    print(f"Gists generated: {len(all_gist_texts)}")
+
+    model = SentenceTransformer(cfg.embedding_model)
+    chunk_embeddings, gist_embeddings = _encode(model, all_chunks, all_gist_texts)
 
     # ------------------------------------------------------------------
     # 4. Save cache files
