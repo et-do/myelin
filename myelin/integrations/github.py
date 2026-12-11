@@ -87,6 +87,126 @@ def _files_changed(repo: Path, sha: str) -> list[str]:
     return [line for line in out.splitlines() if line]
 
 
+Pair = tuple[str, dict[str, str]]  # a memory's text and its metadata
+
+
+def _commit_pair(
+    repo: Path, fields: list[str], project: str, scope: str, repo_name: str
+) -> Pair:
+    """The memory of one commit, from the fields of its ``git log`` record."""
+    sha, author_name, author_email, date_iso, subject = fields[:5]
+    body = fields[5].strip() if len(fields) > 5 else ""
+    sha = sha.strip()
+
+    files = _files_changed(repo, sha)
+    file_summary = (
+        ", ".join(files[:5]) + (f" (+{len(files) - 5} more)" if len(files) > 5 else "")
+        if files
+        else ""
+    )
+
+    lines = [f"commit {sha[:8]} — {subject.strip()}"]
+    if body:
+        lines.append("")
+        lines.append(body)
+    lines.append("")
+    lines.append(f"Author: {author_name} <{author_email}>")
+    lines.append(f"Date:   {date_iso.strip()}")
+    if repo_name:
+        lines.append(f"Repo:   {repo_name}")
+    if file_summary:
+        lines.append(f"Files:  {file_summary}")
+
+    tags_parts = ["git", "commit"]
+    if repo_name:
+        tags_parts.append(repo_name.replace("/", "-"))
+
+    return (
+        "\n".join(lines),
+        {
+            "memory_type": "episodic",
+            "source": f"git:{sha[:8]}",
+            "project": project or repo_name.split("/")[-1],
+            "scope": scope,
+            "tags": ",".join(tags_parts),
+            "created_at": date_iso.strip(),
+        },
+    )
+
+
+def _gh_list(repo: Path, repo_name: str, kind: str, fields: str) -> list[Any]:
+    """Every pull request or issue (*kind* ``pr`` or ``issue``) that ``gh`` lists."""
+    if not _gh_available():
+        raise RuntimeError(
+            f"gh CLI is required for {'PR' if kind == 'pr' else kind} import but "
+            "was not found on PATH. "
+            "Install from https://cli.github.com/ and run 'gh auth login'."
+        )
+    cmd = ["gh", kind, "list", "--state", "all", "--json", fields, "--limit", "500"]
+    if repo_name:
+        cmd.extend(["--repo", repo_name])
+    items: list[Any] = json.loads(_run(cmd, cwd=str(repo)))
+    return items
+
+
+def _wanted(
+    kind: str, item: dict[str, Any], since: str | None, only_ids: frozenset[str] | None
+) -> bool:
+    """Whether a pull request or issue is asked for and recent enough."""
+    if only_ids is not None and f"{kind}:{item['number']}" not in only_ids:
+        return False
+    created = item.get("createdAt", "")
+    return not (since and created and created < since)
+
+
+def _github_pair(
+    kind: str,
+    item: dict[str, Any],
+    details: list[str],
+    closing: tuple[str, str],
+    project: str,
+    scope: str,
+    repo_name: str,
+) -> Pair:
+    """The memory of one pull request or issue.
+
+    *details* are the lines between the title and the labels; *closing* names
+    the line and the field of the date it was merged or closed.
+    """
+    created = item.get("createdAt", "")
+    labels = ", ".join(lbl["name"] for lbl in item.get("labels", []))
+    heading = "PR" if kind == "pr" else "Issue"
+    lines = [f"{heading} #{item['number']}: {item['title']}", *details]
+    if labels:
+        lines.append(f"Labels: {labels}")
+    lines.append(f"Opened: {created}")
+    closing_label, closing_field = closing
+    if item.get(closing_field):
+        lines.append(f"{closing_label}: {item[closing_field]}")
+    body = (item.get("body") or "").strip()
+    if body:
+        lines.append("")
+        lines.append(body)
+
+    tags_parts = ["git", kind]
+    if repo_name:
+        tags_parts.append(repo_name.replace("/", "-"))
+    if labels:
+        tags_parts.extend(lbl["name"] for lbl in item.get("labels", []))
+
+    return (
+        "\n".join(lines),
+        {
+            "memory_type": "semantic",
+            "source": f"github:{kind}:{item['number']}",
+            "project": project or repo_name.split("/")[-1],
+            "scope": scope,
+            "tags": ",".join(tags_parts),
+            "created_at": created,
+        },
+    )
+
+
 # ---------------------------------------------------------------------------
 # Importer
 # ---------------------------------------------------------------------------
@@ -187,58 +307,17 @@ class GitHubImporter(Importer):
         raw = _run(cmd)
         records = [r for r in raw.split(_GIT_SEP) if r.strip()]
 
-        pairs: list[tuple[str, dict[str, str]]] = []
+        pairs: list[Pair] = []
         for record in records:
             fields = record.strip().split(_GIT_FS, 5)
             if len(fields) < 5:
                 continue
-            sha, author_name, author_email, date_iso, subject = fields[:5]
-            body = fields[5].strip() if len(fields) > 5 else ""
-            sha = sha.strip()
-
+            sha, subject = fields[0].strip(), fields[4]
             if not sha or not subject.strip():
                 continue
             if only_shas is not None and sha not in only_shas:
                 continue
-
-            files = _files_changed(repo, sha)
-            file_summary = (
-                ", ".join(files[:5])
-                + (f" (+{len(files) - 5} more)" if len(files) > 5 else "")
-                if files
-                else ""
-            )
-
-            lines = [f"commit {sha[:8]} — {subject.strip()}"]
-            if body:
-                lines.append("")
-                lines.append(body)
-            lines.append("")
-            lines.append(f"Author: {author_name} <{author_email}>")
-            lines.append(f"Date:   {date_iso.strip()}")
-            if repo_name:
-                lines.append(f"Repo:   {repo_name}")
-            if file_summary:
-                lines.append(f"Files:  {file_summary}")
-            content = "\n".join(lines)
-
-            tags_parts = ["git", "commit"]
-            if repo_name:
-                tags_parts.append(repo_name.replace("/", "-"))
-
-            pairs.append(
-                (
-                    content,
-                    {
-                        "memory_type": "episodic",
-                        "source": f"git:{sha[:8]}",
-                        "project": project or repo_name.split("/")[-1],
-                        "scope": scope,
-                        "tags": ",".join(tags_parts),
-                        "created_at": date_iso.strip(),
-                    },
-                )
-            )
+            pairs.append(_commit_pair(repo, fields, project, scope, repo_name))
         return pairs
 
     # ---------------------------------------------------------------- PRs
@@ -252,74 +331,24 @@ class GitHubImporter(Importer):
         repo_name: str,
         only_ids: frozenset[str] | None,
     ) -> list[tuple[str, dict[str, str]]]:
-        if not _gh_available():
-            raise RuntimeError(
-                "gh CLI is required for PR import but was not found on PATH. "
-                "Install from https://cli.github.com/ and run 'gh auth login'."
+        fields = "number,title,body,labels,author,createdAt,mergedAt,state,baseRefName"
+        return [
+            _github_pair(
+                "pr",
+                pr,
+                [
+                    f"State:  {pr.get('state', '')}",
+                    f"Author: {pr.get('author', {}).get('login', '')}",
+                    f"Base:   {pr.get('baseRefName', '')}",
+                ],
+                ("Merged", "mergedAt"),
+                project,
+                scope,
+                repo_name,
             )
-        cmd = [
-            "gh",
-            "pr",
-            "list",
-            "--state",
-            "all",
-            "--json",
-            "number,title,body,labels,author,createdAt,mergedAt,state,baseRefName",
-            "--limit",
-            "500",
+            for pr in _gh_list(repo, repo_name, "pr", fields)
+            if _wanted("pr", pr, since, only_ids)
         ]
-        if repo_name:
-            cmd.extend(["--repo", repo_name])
-
-        raw = _run(cmd, cwd=str(repo))
-        items = json.loads(raw)
-
-        pairs: list[tuple[str, dict[str, str]]] = []
-        for pr in items:
-            key = f"pr:{pr['number']}"
-            if only_ids is not None and key not in only_ids:
-                continue
-
-            created = pr.get("createdAt", "")
-            if since and created and created < since:
-                continue
-
-            labels = ", ".join(lbl["name"] for lbl in pr.get("labels", []))
-            lines = [f"PR #{pr['number']}: {pr['title']}"]
-            lines.append(f"State:  {pr.get('state', '')}")
-            lines.append(f"Author: {pr.get('author', {}).get('login', '')}")
-            lines.append(f"Base:   {pr.get('baseRefName', '')}")
-            if labels:
-                lines.append(f"Labels: {labels}")
-            lines.append(f"Opened: {created}")
-            if pr.get("mergedAt"):
-                lines.append(f"Merged: {pr['mergedAt']}")
-            body = (pr.get("body") or "").strip()
-            if body:
-                lines.append("")
-                lines.append(body)
-            content = "\n".join(lines)
-
-            tags_parts = ["git", "pr"]
-            if repo_name:
-                tags_parts.append(repo_name.replace("/", "-"))
-            if labels:
-                tags_parts.extend(lbl["name"] for lbl in pr.get("labels", []))
-
-            pairs.append(
-                (
-                    content,
-                    {
-                        "memory_type": "semantic",
-                        "source": f"github:pr:{pr['number']}",
-                        "project": project or repo_name.split("/")[-1],
-                        "scope": scope,
-                        "tags": ",".join(tags_parts),
-                        "created_at": created,
-                    },
-                )
-            )
-        return pairs
 
     # ---------------------------------------------------------------- issues
 
@@ -332,73 +361,23 @@ class GitHubImporter(Importer):
         repo_name: str,
         only_ids: frozenset[str] | None,
     ) -> list[tuple[str, dict[str, str]]]:
-        if not _gh_available():
-            raise RuntimeError(
-                "gh CLI is required for issue import but was not found on PATH. "
-                "Install from https://cli.github.com/ and run 'gh auth login'."
+        fields = "number,title,body,labels,author,createdAt,closedAt,state"
+        return [
+            _github_pair(
+                "issue",
+                issue,
+                [
+                    f"State:  {issue.get('state', '')}",
+                    f"Author: {issue.get('author', {}).get('login', '')}",
+                ],
+                ("Closed", "closedAt"),
+                project,
+                scope,
+                repo_name,
             )
-        cmd = [
-            "gh",
-            "issue",
-            "list",
-            "--state",
-            "all",
-            "--json",
-            "number,title,body,labels,author,createdAt,closedAt,state",
-            "--limit",
-            "500",
+            for issue in _gh_list(repo, repo_name, "issue", fields)
+            if _wanted("issue", issue, since, only_ids)
         ]
-        if repo_name:
-            cmd.extend(["--repo", repo_name])
-
-        raw = _run(cmd, cwd=str(repo))
-        items = json.loads(raw)
-
-        pairs: list[tuple[str, dict[str, str]]] = []
-        for issue in items:
-            key = f"issue:{issue['number']}"
-            if only_ids is not None and key not in only_ids:
-                continue
-
-            created = issue.get("createdAt", "")
-            if since and created and created < since:
-                continue
-
-            labels = ", ".join(lbl["name"] for lbl in issue.get("labels", []))
-            lines = [f"Issue #{issue['number']}: {issue['title']}"]
-            lines.append(f"State:  {issue.get('state', '')}")
-            lines.append(f"Author: {issue.get('author', {}).get('login', '')}")
-            if labels:
-                lines.append(f"Labels: {labels}")
-            lines.append(f"Opened: {created}")
-            if issue.get("closedAt"):
-                lines.append(f"Closed: {issue['closedAt']}")
-            body = (issue.get("body") or "").strip()
-            if body:
-                lines.append("")
-                lines.append(body)
-            content = "\n".join(lines)
-
-            tags_parts = ["git", "issue"]
-            if repo_name:
-                tags_parts.append(repo_name.replace("/", "-"))
-            if labels:
-                tags_parts.extend(lbl["name"] for lbl in issue.get("labels", []))
-
-            pairs.append(
-                (
-                    content,
-                    {
-                        "memory_type": "semantic",
-                        "source": f"github:issue:{issue['number']}",
-                        "project": project or repo_name.split("/")[-1],
-                        "scope": scope,
-                        "tags": ",".join(tags_parts),
-                        "created_at": created,
-                    },
-                )
-            )
-        return pairs
 
     # ---------------------------------------------------------------- helpers
 
