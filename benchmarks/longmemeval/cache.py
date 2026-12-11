@@ -16,6 +16,7 @@ Output:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -46,6 +47,31 @@ def flatten_session(session: list[dict[str, str]]) -> str:
 
 
 Session = list[dict[str, str]]
+
+# Sessions kept in the cache as text, to tell later whether the code still
+# cuts and summarises them the way it did when their vectors were computed.
+_PROBE_SESSIONS = 20
+
+
+def probe_digest(texts: list[str], cfg: MyelinSettings) -> str:
+    """A digest of the chunks and the summary the current code makes of *texts*.
+
+    The cached vectors belong to the chunks and summaries of the day the
+    cache was built.  When chunking or summarising changes, this digest
+    changes with it, and the cache no longer describes what the code stores.
+    """
+    made = [
+        [
+            chunk(
+                text,
+                max_chars=cfg.chunk_max_chars,
+                overlap_chars=cfg.chunk_overlap_chars,
+            ),
+            summarise(text) or "",
+        ]
+        for text in texts
+    ]
+    return hashlib.sha256(json.dumps(made).encode()).hexdigest()
 
 
 def _unique_sessions(data: list[dict[str, Any]]) -> dict[str, Session]:
@@ -156,6 +182,10 @@ def build_cache(data_file: str) -> Path:
     gist_path = cache_dir / f"{stem}_gists.npy"
     index_path = cache_dir / f"{stem}_index.json"
 
+    probe = [
+        flatten_session(sess)
+        for sess in list(unique_sessions.values())[:_PROBE_SESSIONS]
+    ]
     np.save(emb_path, chunk_embeddings)
     np.save(gist_path, gist_embeddings)
     index_path.write_text(
@@ -167,6 +197,10 @@ def build_cache(data_file: str) -> Path:
                 "total_chunks": len(all_chunks),
                 "total_sessions": len(unique_sessions),
                 "sessions": index,
+                # The summary of each session, at the session's gist_idx: a
+                # run reads it here and does not write it again.
+                "gists": all_gist_texts,
+                "probe": {"texts": probe, "digest": probe_digest(probe, cfg)},
             },
             indent=2,
         )
