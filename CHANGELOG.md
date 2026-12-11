@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.8.1](https://github.com/et-do/myelin/compare/v0.8.0...v0.8.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* a memory that belongs to one agent keeps its namespace through export-md, the Obsidian vault and ingest instead of coming back shared ([#145](https://github.com/et-do/myelin/issues/145)) ([d89639e](https://github.com/et-do/myelin/commit/d89639e3b1961797d842477fc351dca5efc111ae))
+* a vault written by obsidian-export is imported as the memories it was written from, so importing it into its own store no longer stores them a second time ([#144](https://github.com/et-do/myelin/issues/144)) ([745692d](https://github.com/et-do/myelin/commit/745692d10cb206d4b33381c4ef6665dae97664fd))
+* github-import --incremental skips the commits it has read instead of reading every commit again ([#142](https://github.com/et-do/myelin/issues/142)) ([1fb6ea2](https://github.com/et-do/myelin/commit/1fb6ea2cc785e2ce2a327c8f2fbdf2e327559cd7))
+* import-md and ingest read a note's header whole: a key left empty no longer takes the next line as its value, and a list of tags is no longer cut to its first item ([#146](https://github.com/et-do/myelin/issues/146)) ([c01c58c](https://github.com/et-do/myelin/commit/c01c58ca22831b9ba01e7300349cf1042e4649e2))
+
+
+### Documentation
+
+* the README says what its benchmark numbers measure and no longer claims to beat GPT-4o-based systems ([#157](https://github.com/et-do/myelin/issues/157)) ([2f7ca60](https://github.com/et-do/myelin/commit/2f7ca60aa3ffb2130d7c44c297a669b5677aa41e))
+
+
+### Code Refactoring
+
+* benchmarks and tests read and write the store's records through public operations instead of its internals ([#137](https://github.com/et-do/myelin/issues/137)) ([3a18cba](https://github.com/et-do/myelin/commit/3a18cba3b7a4839e44fa5f70432a410ae065dacc))
+* storing a memory and printing a recall's breakdown are each split into their steps, and the size limits go down ([#150](https://github.com/et-do/myelin/issues/150)) ([f139992](https://github.com/et-do/myelin/commit/f1399924e5af28ca540b5cd38394f1a4bd54507f))
+* the ChromaDB connection, the turns between processes, the damage check and reindex are a class of their own ([#140](https://github.com/et-do/myelin/issues/140)) ([d68db8b](https://github.com/et-do/myelin/commit/d68db8b9cdfdad57cea1daeb23a29dd282d5ccdc))
+* the command line is a package, each command with its arguments above its function ([#143](https://github.com/et-do/myelin/issues/143)) ([f976a83](https://github.com/et-do/myelin/commit/f976a83cea35c8b4bb846dc25087b6d59917df61))
+* the context boosts of recall are stage functions and gist injection is split into its steps; the size limits go down to a complexity of 14 and 770 lines ([#152](https://github.com/et-do/myelin/issues/152)) ([a23cf05](https://github.com/et-do/myelin/commit/a23cf059b7a20b77eed5171e4e3256f0a5707abb))
+* the counts behind myelin stats are a module of their own and the command prints section by section; the size limits go down to a complexity of 16 and 840 lines ([#151](https://github.com/et-do/myelin/issues/151)) ([5e2e7ee](https://github.com/et-do/myelin/commit/5e2e7ee8f1169e8f37588ded73d628404e53545e))
+* the engine's store, its debug-recall report and the parser of date phrases are split into their steps; the size limits go down to a complexity of 13 and 760 lines ([#154](https://github.com/et-do/myelin/issues/154)) ([ce00050](https://github.com/et-do/myelin/commit/ce00050e6fa101eec0ae02fec8b3917b6451d913))
+* the last functions over ruff's default size limits are split or gone, gist injection is a module of its own, and the custom limits are removed ([#158](https://github.com/et-do/myelin/issues/158)) ([24b6557](https://github.com/et-do/myelin/commit/24b65571ee13aa4e6c77066593295010922ad94e))
+* the main of the regression gate and of the LongMemEval runner are split into their steps; the size limits go down to 55 statements and a complexity of 11, with nothing exempt ([#155](https://github.com/et-do/myelin/issues/155)) ([33f3ac6](https://github.com/et-do/myelin/commit/33f3ac690d5d19df304b624d0642643e45003ade))
+* the Obsidian exporter writes a note, each index page and the root index in a function of its own ([#149](https://github.com/et-do/myelin/issues/149)) ([3642b99](https://github.com/et-do/myelin/commit/3642b99b366b9b602783d5b60f813026e5a6077a))
+* the recall pipeline is a class of its own in recall/, built on the store ([#141](https://github.com/et-do/myelin/issues/141)) ([81694a5](https://github.com/et-do/myelin/commit/81694a5321e0db75f374c8def262d304a4a86ead))
+* the three GitHub importers and the embedding-cache builder are split into their steps; three functions are left over ruff's default limits ([#156](https://github.com/et-do/myelin/issues/156)) ([1a07c45](https://github.com/et-do/myelin/commit/1a07c459b2307074a93bcf3c6a8479cf8467c0f1))
+
 ## [0.8.0](https://github.com/et-do/myelin/compare/v0.7.0...v0.8.0) (2026-12-07)
 
 
