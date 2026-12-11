@@ -22,6 +22,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from itertools import combinations
@@ -363,6 +364,10 @@ def run_instance_cached(
     }
 
 
+Instance = dict[str, Any]
+RunOne = Callable[[Instance], dict[str, Any]]
+
+
 def main(
     data_file: str, output_file: str, n_results: int = 5, workers: int = 1
 ) -> None:
@@ -374,12 +379,29 @@ def main(
     output_path = base.parent / f"{base.stem}_{stamp}{base.suffix}"
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
+    run_one = _runner(data_file, n_results, workers)
+    if workers <= 1:
+        results_log = _run_in_order(data, run_one, output_path)
+    else:
+        results_log = _run_in_parallel(data, run_one, output_path, workers)
+
+    # Summary
+    avg_score = (
+        sum(r["top_score"] for r in results_log) / len(results_log)
+        if results_log
+        else 0
+    )
+    print(f"\nDone. {len(data)} instances processed.")
+    print(f"Average top retrieval score: {avg_score:.4f}")
+    print(f"Output: {output_path}")
+
+
+def _runner(data_file: str, n_results: int, workers: int) -> RunOne:
+    """Load what every instance shares and return the function that runs one."""
     # Load embedder once, share across all instances.
     # Wrap in a lock for thread safety when workers > 1.
     raw_embedder = SentenceTransformer(MyelinSettings().embedding_model)
     embedder: Any = _ThreadSafeEmbedder(raw_embedder) if workers > 1 else raw_embedder
-
-    total = len(data)
 
     # Dummy data_dir — EphemeralClient ignores it, but MyelinSettings needs one
     dummy_dir = Path("/tmp/myelin_bench")
@@ -397,23 +419,15 @@ def main(
 
     # Try loading pre-computed embedding cache (built by cache.py)
     cache = load_cache(data_file)
-    cache_emb: np.ndarray[Any, Any] | None = None
-    cache_gist: np.ndarray[Any, Any] | None = None
-    cache_idx: dict[str, Any] | None = None
-    if cache:
-        cache_emb, cache_gist, cache_idx = cache
-    else:
+    if not cache:
         print("No embedding cache found — using live encoding.", flush=True)
 
-    def _run_one(inst: dict[str, Any]) -> dict[str, Any]:
-        if cache_emb is not None:
-            assert cache_gist is not None and cache_idx is not None
+    def run_one(inst: Instance) -> dict[str, Any]:
+        if cache:
             return run_instance_cached(
                 inst,
                 dummy_dir,
-                cache_emb,
-                cache_gist,
-                cache_idx,
+                *cache,
                 n_results,
                 embedder=embedder,
                 client=shared_client,
@@ -428,93 +442,85 @@ def main(
             reranker=shared_reranker,
         )
 
-    if workers <= 1:
-        # Sequential — simpler, preserves order
-        results_log: list[dict[str, Any]] = []
-        with open(output_path, "w") as f:
-            for i, instance in enumerate(data):
-                qid = instance["question_id"]
-                t0 = time.time()
-                result = _run_one(instance)
-                elapsed = time.time() - t0
+    return run_one
+
+
+def _output_line(result: dict[str, Any]) -> str:
+    """One instance's answer as a line of the output file."""
+    answer = {
+        "question_id": result["question_id"],
+        "hypothesis": result["hypothesis"],
+        "ranked": result["ranked"],
+    }
+    return json.dumps(answer) + "\n"
+
+
+def _run_in_order(
+    data: list[Instance], run_one: RunOne, output_path: Path
+) -> list[dict[str, Any]]:
+    """Sequential — simpler, preserves order; each answer is written as it comes."""
+    total = len(data)
+    results_log: list[dict[str, Any]] = []
+    with open(output_path, "w") as f:
+        for i, instance in enumerate(data):
+            qid = instance["question_id"]
+            t0 = time.time()
+            result = run_one(instance)
+            elapsed = time.time() - t0
+            print(
+                f"[{i + 1}/{total}] {qid} — "
+                f"{result['n_stored']} stored, "
+                f"{result['n_retrieved']} retrieved, "
+                f"top_score={result['top_score']}, "
+                f"{elapsed:.1f}s",
+                flush=True,
+            )
+            f.write(_output_line({**result, "question_id": qid}))
+            f.flush()
+            results_log.append(result)
+    return results_log
+
+
+def _run_in_parallel(
+    data: list[Instance], run_one: RunOne, output_path: Path, workers: int
+) -> list[dict[str, Any]]:
+    """Parallel — ThreadPoolExecutor (embedder releases GIL during forward).
+
+    The answers are written at the end, in the order of *data*.
+    """
+    total = len(data)
+    print(f"Running with {workers} workers...", flush=True)
+    results_map: dict[str, dict[str, Any]] = {}
+
+    t_start = time.time()
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        futures = [executor.submit(run_one, inst) for inst in data]
+        done_count = 0
+        for future in as_completed(futures):
+            done_count += 1
+            result = future.result()
+            results_map[result["question_id"]] = result
+            if done_count % 5 == 0 or done_count == total or done_count <= 3:
+                elapsed = time.time() - t_start
+                rate = done_count / elapsed
+                eta = (total - done_count) / rate if rate > 0 else 0
                 print(
-                    f"[{i + 1}/{total}] {qid} — "
-                    f"{result['n_stored']} stored, "
-                    f"{result['n_retrieved']} retrieved, "
-                    f"top_score={result['top_score']}, "
-                    f"{elapsed:.1f}s",
+                    f"  [{done_count}/{total}] "
+                    f"{elapsed:.0f}s elapsed, "
+                    f"{rate:.1f} q/s, "
+                    f"ETA {eta:.0f}s",
                     flush=True,
                 )
-                f.write(
-                    json.dumps(
-                        {
-                            "question_id": qid,
-                            "hypothesis": result["hypothesis"],
-                            "ranked": result["ranked"],
-                        }
-                    )
-                    + "\n"
-                )
-                f.flush()
-                results_log.append(result)
-    else:
-        # Parallel — ThreadPoolExecutor (embedder releases GIL during forward)
-        print(f"Running with {workers} workers...", flush=True)
-        results_map: dict[str, dict[str, Any]] = {}
 
-        def _run(idx: int, inst: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-            return idx, _run_one(inst)
-
-        t_start = time.time()
-        with ThreadPoolExecutor(max_workers=workers) as executor:
-            futures = {
-                executor.submit(_run, i, inst): inst["question_id"]
-                for i, inst in enumerate(data)
-            }
-            done_count = 0
-            for future in as_completed(futures):
-                done_count += 1
-                _idx, result = future.result()
-                results_map[result["question_id"]] = result
-                if done_count % 5 == 0 or done_count == total or done_count <= 3:
-                    elapsed = time.time() - t_start
-                    rate = done_count / elapsed
-                    eta = (total - done_count) / rate if rate > 0 else 0
-                    print(
-                        f"  [{done_count}/{total}] "
-                        f"{elapsed:.0f}s elapsed, "
-                        f"{rate:.1f} q/s, "
-                        f"ETA {eta:.0f}s",
-                        flush=True,
-                    )
-
-        # Write in original order
-        results_log = []
-        with open(output_path, "w") as f:
-            for instance in data:
-                qid = instance["question_id"]
-                result = results_map[qid]
-                f.write(
-                    json.dumps(
-                        {
-                            "question_id": qid,
-                            "hypothesis": result["hypothesis"],
-                            "ranked": result["ranked"],
-                        }
-                    )
-                    + "\n"
-                )
-                results_log.append(result)
-
-    # Summary
-    avg_score = (
-        sum(r["top_score"] for r in results_log) / len(results_log)
-        if results_log
-        else 0
-    )
-    print(f"\nDone. {total} instances processed.")
-    print(f"Average top retrieval score: {avg_score:.4f}")
-    print(f"Output: {output_path}")
+    # Write in original order
+    results_log = []
+    with open(output_path, "w") as f:
+        for instance in data:
+            qid = instance["question_id"]
+            result = results_map[qid]
+            f.write(_output_line({**result, "question_id": qid}))
+            results_log.append(result)
+    return results_log
 
 
 if __name__ == "__main__":
