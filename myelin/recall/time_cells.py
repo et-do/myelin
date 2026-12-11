@@ -20,6 +20,7 @@ References:
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from datetime import datetime, timedelta
 
 # Word-to-number mapping for temporal expressions
@@ -125,65 +126,89 @@ def parse_temporal_reference(
     """
     for pattern, unit in _PATTERNS:
         m = pattern.search(query)
-        if not m:
-            continue
-
-        if unit in ("yesterday", "last_week", "last_month"):
-            today = reference_date.replace(hour=0, minute=0, second=0, microsecond=0)
-            if unit == "yesterday":
-                # Exactly the previous local day.  ("N days ago" keeps a
-                # one-day margin: people count days loosely, but not this.)
-                return (today - timedelta(days=1), today - timedelta(days=1))
-            if unit == "last_week":
-                # Previous calendar week, Monday to Sunday
-                this_monday = today - timedelta(days=today.weekday())
-                return (
-                    this_monday - timedelta(days=7),
-                    this_monday - timedelta(days=1),
-                )
-            # Previous calendar month
-            last_day = today.replace(day=1) - timedelta(days=1)
-            return (last_day.replace(day=1), last_day)
-
-        if unit == "last_weekday":
-            day_name = m.group(1).lower()
-            target_weekday = _WEEKDAYS[day_name]
-            ref_weekday = reference_date.weekday()
-            days_back = (ref_weekday - target_weekday) % 7
-            if days_back == 0:
-                days_back = 7  # "last Tuesday" when today is Tuesday → 7 days ago
-            target = reference_date - timedelta(days=days_back)
-            return (target - timedelta(days=1), target + timedelta(days=1))
-
-        if unit == "named_month":
-            month_name = m.group(1).lower()
-            month_num = _MONTHS[month_name]
-            # Use the reference year; if the month is after the reference
-            # month, assume the previous year
-            year = reference_date.year
-            if month_num >= reference_date.month:
-                year -= 1
-            start = datetime(year, month_num, 1)
-            # Last day of month
-            if month_num == 12:
-                end = datetime(year + 1, 1, 1) - timedelta(days=1)
-            else:
-                end = datetime(year, month_num + 1, 1) - timedelta(days=1)
-            return (start, end)
-
-        n = _parse_number(m.group(1))
-
-        if unit == "days":
-            center = reference_date - timedelta(days=n)
-            return (center - timedelta(days=1), center + timedelta(days=1))
-        if unit == "weeks":
-            center = reference_date - timedelta(weeks=n)
-            return (center - timedelta(days=3), center + timedelta(days=3))
-        if unit == "months":
-            center = reference_date - timedelta(days=30 * n)
-            return (center - timedelta(days=7), center + timedelta(days=7))
-
+        if m:
+            return _RESOLVE[unit](m, reference_date)
     return None
+
+
+Period = tuple[datetime, datetime]
+
+
+def _days_ago(m: re.Match[str], reference_date: datetime) -> Period:
+    center = reference_date - timedelta(days=_parse_number(m.group(1)))
+    return (center - timedelta(days=1), center + timedelta(days=1))
+
+
+def _weeks_ago(m: re.Match[str], reference_date: datetime) -> Period:
+    center = reference_date - timedelta(weeks=_parse_number(m.group(1)))
+    return (center - timedelta(days=3), center + timedelta(days=3))
+
+
+def _months_ago(m: re.Match[str], reference_date: datetime) -> Period:
+    center = reference_date - timedelta(days=30 * _parse_number(m.group(1)))
+    return (center - timedelta(days=7), center + timedelta(days=7))
+
+
+def _midnight(day: datetime) -> datetime:
+    return day.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def _yesterday(m: re.Match[str], reference_date: datetime) -> Period:
+    # Exactly the previous local day.  ("N days ago" keeps a one-day margin:
+    # people count days loosely, but not this.)
+    day = _midnight(reference_date) - timedelta(days=1)
+    return (day, day)
+
+
+def _last_week(m: re.Match[str], reference_date: datetime) -> Period:
+    # Previous calendar week, Monday to Sunday
+    today = _midnight(reference_date)
+    this_monday = today - timedelta(days=today.weekday())
+    return (this_monday - timedelta(days=7), this_monday - timedelta(days=1))
+
+
+def _last_month(m: re.Match[str], reference_date: datetime) -> Period:
+    # Previous calendar month
+    last_day = _midnight(reference_date).replace(day=1) - timedelta(days=1)
+    return (last_day.replace(day=1), last_day)
+
+
+def _last_weekday(m: re.Match[str], reference_date: datetime) -> Period:
+    target_weekday = _WEEKDAYS[m.group(1).lower()]
+    days_back = (reference_date.weekday() - target_weekday) % 7
+    if days_back == 0:
+        days_back = 7  # "last Tuesday" when today is Tuesday → 7 days ago
+    target = reference_date - timedelta(days=days_back)
+    return (target - timedelta(days=1), target + timedelta(days=1))
+
+
+def _named_month(m: re.Match[str], reference_date: datetime) -> Period:
+    month_num = _MONTHS[m.group(1).lower()]
+    # Use the reference year; if the month is after the reference
+    # month, assume the previous year
+    year = reference_date.year
+    if month_num >= reference_date.month:
+        year -= 1
+    start = datetime(year, month_num, 1)
+    # Last day of month
+    if month_num == 12:
+        end = datetime(year + 1, 1, 1) - timedelta(days=1)
+    else:
+        end = datetime(year, month_num + 1, 1) - timedelta(days=1)
+    return (start, end)
+
+
+# What each kind of expression in _PATTERNS resolves to.
+_RESOLVE: dict[str, Callable[[re.Match[str], datetime], Period]] = {
+    "days": _days_ago,
+    "weeks": _weeks_ago,
+    "months": _months_ago,
+    "yesterday": _yesterday,
+    "last_week": _last_week,
+    "last_month": _last_month,
+    "last_weekday": _last_weekday,
+    "named_month": _named_month,
+}
 
 
 def naive_local(dt: datetime) -> datetime:
