@@ -177,9 +177,8 @@ while they are being changed.
 
 - Keep the codebase small: prefer removing a dependency or a code path over
   wrapping it. No planning or analysis documents beyond `docs/TODO.md`.
-- Size limits are today's worst values and only go down: ruff caps a
-  function's statements and complexity (`pyproject.toml`), and
-  `tests/test_code_size.py` caps the length of a module in `myelin/`. A change
-  that hits one splits the function or module; it does not raise the number
-  or add a `noqa`. When the function or module that sets a limit shrinks,
-  lower the limit to the next worst.
+- Size limits: a function stays within ruff's defaults (50 statements, a
+  complexity of 10), and `tests/test_code_size.py` caps the length of a module
+  in `myelin/` at the longest one there is, a number that only goes down. A
+  change that hits a limit splits the function or module; it does not raise a
+  number or add a `noqa`.

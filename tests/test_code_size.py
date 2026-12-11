@@ -1,8 +1,8 @@
 """No module of the package grows past the longest one there is today.
 
 Ruff limits the length and the complexity of a function (``pyproject.toml``)
-but has no rule for the length of a module.  The limit is the worst value of
-9 Dec 2026, not a goal.  It only goes down: when the module that sets it is
+but has no rule for the length of a module.  The limit is the longest module
+there is, not a goal.  It only goes down: when the module that sets it is
 split, lower it to the next longest.
 """
 
@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-MAX_LINES = 760  # myelin/engine.py (758); next: myelin/recall/pipeline.py (725)
+MAX_LINES = 760  # myelin/engine.py (758); next: myelin/store/hippocampus.py (627)
 
 PACKAGE = Path(__file__).parent.parent / "myelin"
 

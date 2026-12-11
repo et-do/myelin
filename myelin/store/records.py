@@ -33,6 +33,18 @@ class EmbeddedMemory:
     summary_embedding: Sequence[float] | None = None
 
 
+def memory_of(record_id: str, content: str, chroma_meta: dict[str, Any]) -> Memory:
+    """The Memory of one stored chunk."""
+    return Memory(
+        id=record_id,
+        content=content,
+        metadata=MemoryMetadata.from_chroma(chroma_meta),
+        access_count=int(chroma_meta.get("access_count") or 0),
+        created_at=datetime.fromisoformat(str(chroma_meta["created_at"])),
+        last_accessed=datetime.fromisoformat(str(chroma_meta["last_accessed"])),
+    )
+
+
 def chroma_metadata(memory: Memory, tags: list[str]) -> dict[str, str | int | float]:
     """The metadata one chunk is stored with.
 
