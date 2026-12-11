@@ -15,8 +15,10 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from ..config import MyelinSettings
-from ..models import Memory, MemoryMetadata, RecallResult, ScoreStep
+from ..models import Memory, RecallResult
 from ..store.entorhinal import extract_keywords
+from ..store.records import memory_of
+from .gist_injection import inject_gist_results
 from .query_planner import plan as plan_query
 from .stages import (
     blend_with_reranker,
@@ -41,47 +43,20 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# What gist injection reads of a chunk.
-_CHUNK_PARTS = ["documents", "metadatas", "embeddings"]
 
+def _local_reference(query: str, reference_date: datetime | None) -> datetime | None:
+    """The date a recall counts from, as naive local time; None when it has none.
 
-def _with_lists(found: dict[str, Any]) -> dict[str, Any]:
-    """*found* as ChromaDB returned it, with an empty list for a missing part."""
-    return {
-        part: found[part] if found.get(part) is not None else []
-        for part in ("ids", *_CHUNK_PARTS)
-    }
-
-
-def _memory(record_id: str, content: str, chroma_meta: dict[str, Any]) -> Memory:
-    """The Memory of one stored chunk."""
-    return Memory(
-        id=record_id,
-        content=content,
-        metadata=MemoryMetadata.from_chroma(chroma_meta),
-        access_count=int(chroma_meta.get("access_count") or 0),
-        created_at=datetime.fromisoformat(str(chroma_meta["created_at"])),
-        last_accessed=datetime.fromisoformat(str(chroma_meta["last_accessed"])),
-    )
-
-
-def _matches_where(meta: dict[str, Any], where: dict[str, Any]) -> bool:
-    """Check if a metadata dict satisfies a ChromaDB-style where clause.
-
-    Supports equality, $in and $and clauses (the only forms we build
-    via _build_where).  Used to filter direct-ID gist injection results
-    that bypass ChromaDB's where parameter.
+    Without one from the caller, a query with a relative temporal expression
+    ("3 days ago", "last Tuesday") counts from now, so that time cells and
+    recency apply.  Named months ("in June") do not: they need a calendar
+    year that only the caller can supply.
     """
-    if "$and" in where:
-        return all(_matches_where(meta, clause) for clause in where["$and"])
-    for key, val in where.items():
-        actual = meta.get(key)
-        if isinstance(val, dict):
-            if actual not in val["$in"]:
-                return False
-        elif actual != val:
-            return False
-    return True
+    if reference_date is None and has_relative_temporal_expression(query):
+        reference_date = datetime.now(UTC)
+    if reference_date is not None:
+        reference_date = naive_local(reference_date)
+    return reference_date
 
 
 class RecallPipeline:
@@ -167,17 +142,7 @@ class RecallPipeline:
             return []
         cfg = self._settings
 
-        # Auto-infer reference_date: when no explicit date is provided,
-        # check if the query contains a relative temporal expression
-        # (e.g. "3 days ago", "last Tuesday").  If so, use "now" as the
-        # reference date so that time-cell and recency features activate.
-        # Named months ("in June") are excluded — they need calendar-year
-        # context that the caller must supply.
-        if reference_date is None and has_relative_temporal_expression(query):
-            reference_date = datetime.now(UTC)
-        if reference_date is not None:
-            reference_date = naive_local(reference_date)
-
+        reference_date = _local_reference(query, reference_date)
         n = min(n_results or cfg.default_n_results, self._chroma.memories.count())
 
         def probe(q: str) -> list[RecallResult]:
@@ -200,6 +165,23 @@ class RecallPipeline:
         else:
             results = probe(query)
 
+        self._boost_merged(query, results)
+
+        # Final lateral inhibition: each probe already limited chunks per
+        # memory, but merging can reunite chunks of one memory across probes.
+        results = limit_per_memory(results, cfg.lateral_k)[:n]
+
+        # Update access tracking for recalled memories
+        self._bump_access([r.memory for r in results])
+
+        logger.debug("recall returning %d results", len(results))
+
+        return results
+
+    def _boost_merged(self, query: str, results: list[RecallResult]) -> None:
+        """What only the merged candidates of all probes can tell; sorts *results*."""
+        cfg = self._settings
+
         # Session evidence aggregation: several chunks of one memory among
         # the candidates make that memory a likelier match.
         if cfg.session_aggregation_boost > 0 and len(results) > 1:
@@ -217,17 +199,6 @@ class RecallPipeline:
                         sort_by_score(results)
                 except Exception:
                     logger.warning("Spreading activation boost failed", exc_info=True)
-
-        # Final lateral inhibition: each probe already limited chunks per
-        # memory, but merging can reunite chunks of one memory across probes.
-        results = limit_per_memory(results, cfg.lateral_k)[:n]
-
-        # Update access tracking for recalled memories
-        self._bump_access([r.memory for r in results])
-
-        logger.debug("recall returning %d results", len(results))
-
-        return results
 
     def _multi_probe(
         self,
@@ -329,15 +300,15 @@ class RecallPipeline:
             return []
         cfg = self._settings
 
-        # PFC inhibitory gating — auto-infer filters from query
-        auto_memory_type: str | None = None
-        auto_scope: str | None = None
-        if auto_filter:
-            qplan = plan_query(query)
-            if memory_type is None and qplan.memory_type is not None:
-                auto_memory_type = qplan.memory_type
-            if scope is None and qplan.scope_hint is not None:
-                auto_scope = qplan.scope_hint
+        base_where, auto_where = self._filters(
+            query,
+            project=project,
+            language=language,
+            scope=scope,
+            memory_type=memory_type,
+            agent_id=agent_id,
+            auto_filter=auto_filter,
+        )
 
         n = min(n_results or cfg.default_n_results, self._chroma.memories.count())
         embedding = self._embedder.encode(query).tolist()
@@ -348,13 +319,54 @@ class RecallPipeline:
         # Over-retrieve for re-ranking headroom (configurable factor)
         n_retrieve = min(n * cfg.recall_over_factor, self._chroma.memories.count())
 
-        # Perirhinal cortex — wide gist search for session familiarity
-        gist_scores: dict[str, float] = {}
-        if self._chroma.summaries.count() > 0:
-            gist_k = min(cfg.perirhinal_top_k, self._chroma.summaries.count())
-            gist_scores = dict(
-                self._chroma.summaries.search(embedding, n_results=gist_k)
+        gist_scores = self._gist_scores(embedding)
+
+        found = self._search(
+            query, embedding, n_retrieve, base_where, auto_where, reference_date
+        )
+        if (
+            found["documents"] is None
+            or found["metadatas"] is None
+            or found["distances"] is None
+        ):
+            return []
+
+        results = self._score_candidates(
+            query, query_kws, found, gist_scores, reference_date
+        )
+        sort_by_score(results)
+
+        if gist_scores:
+            inject_gist_results(
+                self._chroma.memories, gist_scores, base_where, embedding, results
             )
+        return self._rerank(query, results, reference_date)[:n]
+
+    def _filters(
+        self,
+        query: str,
+        *,
+        project: str | None,
+        language: str | None,
+        scope: str | None,
+        memory_type: str | None,
+        agent_id: str | None,
+        auto_filter: bool,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        """The caller's filters, and those with what the query implies added.
+
+        The second is None when nothing was inferred.  The two get a search
+        each (see :meth:`_search`).
+        """
+        # PFC inhibitory gating — auto-infer filters from query
+        auto_memory_type: str | None = None
+        auto_scope: str | None = None
+        if auto_filter:
+            qplan = plan_query(query)
+            if memory_type is None and qplan.memory_type is not None:
+                auto_memory_type = qplan.memory_type
+            if scope is None and qplan.scope_hint is not None:
+                auto_scope = qplan.scope_hint
 
         # Explicit filters only; the inferred ones get their own search.
         base_where = self._build_where(
@@ -373,24 +385,23 @@ class RecallPipeline:
                 memory_type=memory_type or auto_memory_type,
                 agent_id=agent_id,
             )
+        return base_where, auto_where
 
-        found = self._search(
-            query, embedding, n_retrieve, base_where, auto_where, reference_date
-        )
-        if (
-            found["documents"] is None
-            or found["metadatas"] is None
-            or found["distances"] is None
-        ):
-            return []
+    def _gist_scores(self, embedding: list[float]) -> dict[str, float]:
+        """Perirhinal cortex — wide gist search for session familiarity."""
+        if self._chroma.summaries.count() == 0:
+            return {}
+        gist_k = min(self._settings.perirhinal_top_k, self._chroma.summaries.count())
+        return dict(self._chroma.summaries.search(embedding, n_results=gist_k))
 
-        results = self._score_candidates(
-            query, query_kws, found, gist_scores, reference_date
-        )
-        sort_by_score(results)
-
-        if gist_scores:
-            self._inject_gist_results(gist_scores, base_where, embedding, results)
+    def _rerank(
+        self,
+        query: str,
+        results: list[RecallResult],
+        reference_date: datetime | None,
+    ) -> list[RecallResult]:
+        """Blend in the cross-encoder, boost the period asked for, thin out."""
+        cfg = self._settings
 
         # Neocortex deliberative re-ranking: the cross-encoder reads each
         # (query, passage) pair jointly.  It runs on the full candidate pool
@@ -410,7 +421,7 @@ class RecallPipeline:
         if boost_time_window(query, results, reference_date, cfg.temporal_boost):
             sort_by_score(results)
 
-        return limit_per_memory(results, cfg.lateral_k)[:n]
+        return limit_per_memory(results, cfg.lateral_k)
 
     def _search(
         self,
@@ -504,139 +515,9 @@ class RecallPipeline:
                 ref_ordinal=ref_ordinal,
                 cfg=cfg,
             )
-            memory = _memory(record_id, doc, chroma_meta)
+            memory = memory_of(record_id, doc, chroma_meta)
             results.append(RecallResult(memory=memory, score=score, steps=steps))
         return results
-
-    # ------------------------------------------------------------------
-    # Gist retrieval (batched)
-    # ------------------------------------------------------------------
-
-    def _inject_gist_results(
-        self,
-        gist_scores: dict[str, float],
-        base_where: dict[str, Any] | None,
-        embedding: list[float],
-        recall_results: list[RecallResult],
-    ) -> None:
-        """Add the best chunk of each gist-matched session that has no candidate yet.
-
-        Perirhinal familiarity: recognising the gist of an episode can
-        trigger retrieval of its details.  At most two ChromaDB calls: one
-        ``$or`` query by parent_id, one ``ids=[...]`` fallback for gists of
-        single chunks.
-        """
-        existing_ids = {r.memory.id for r in recall_results}
-        existing_pids = {
-            str(r.memory.metadata.parent_id or r.memory.id) for r in recall_results
-        }
-        candidate_pids = {
-            pid
-            for pid in gist_scores
-            if pid not in existing_pids and pid not in existing_ids
-        }
-        if not candidate_pids:
-            return
-        pid_list = list(candidate_pids)
-
-        # --- Batch 1: session-level gists (parent_id filter) ---
-        sessions = self._chunks_of_sessions(pid_list, base_where)
-        pid_chunks: dict[str, list[int]] = {}
-        for i, meta in enumerate(sessions["metadatas"]):
-            pid = str(meta.get("parent_id", ""))
-            if pid in candidate_pids:
-                pid_chunks.setdefault(pid, []).append(i)
-
-        # --- Batch 2: per-chunk gist fallback for missing pids ---
-        missing_pids = [p for p in pid_list if p not in pid_chunks]
-        singles = self._chunks_by_id(missing_pids) if missing_pids else None
-
-        # --- Inject best chunk per pid ---
-        for pid in pid_list:
-            if pid in pid_chunks:
-                # Session-level: pick closest chunk to query
-                source, indices = sessions, pid_chunks[pid]
-            elif singles and pid in singles["ids"]:
-                # Per-chunk gist: direct ID match
-                source, indices = singles, [singles["ids"].index(pid)]
-                if base_where and not _matches_where(
-                    dict(source["metadatas"][indices[0]]), base_where
-                ):
-                    continue
-            else:
-                continue
-
-            best = self._pick_best_chunk(indices, source, embedding, existing_ids)
-            if best is None:
-                continue
-            idx, best_sim = best
-            g_score = gist_scores.get(pid, 0.0)
-            score = best_sim * (1.0 + g_score)
-            mem = _memory(
-                source["ids"][idx],
-                source["documents"][idx],
-                dict(source["metadatas"][idx]),
-            )
-            recall_results.append(
-                RecallResult(
-                    memory=mem,
-                    score=score,
-                    steps=[ScoreStep("gist_injection", score, g_score)],
-                ),
-            )
-
-    def _chunks_of_sessions(
-        self, parent_ids: list[str], base_where: dict[str, Any] | None
-    ) -> dict[str, Any]:
-        """Every chunk of the sessions *parent_ids*, with its vector.
-
-        One ``$or`` query; nothing when it fails.
-        """
-        or_clauses = [{"parent_id": pid} for pid in parent_ids]
-        parent_where: dict[str, Any] = (
-            {"$or": or_clauses} if len(or_clauses) > 1 else or_clauses[0]
-        )
-        if base_where:
-            parent_where = {"$and": [parent_where, base_where]}
-        try:
-            found = self._chroma.memories.get(where=parent_where, include=_CHUNK_PARTS)
-        except Exception:
-            logger.debug("Batch gist parent_id lookup failed", exc_info=True)
-            found = {"ids": []}
-        return _with_lists(found)
-
-    def _chunks_by_id(self, ids: list[str]) -> dict[str, Any] | None:
-        """The chunks *ids*, with their vectors: the gists of single chunks."""
-        try:
-            found = self._chroma.memories.get(ids=ids, include=_CHUNK_PARTS)
-        except Exception:
-            logger.debug("Batch gist ID fallback failed", exc_info=True)
-            return None
-        return _with_lists(found)
-
-    @staticmethod
-    def _pick_best_chunk(
-        indices: list[int],
-        chunks: dict[str, Any],
-        query_emb: list[float],
-        skip_ids: set[str],
-    ) -> tuple[int, float] | None:
-        """The one of *chunks* at *indices* that is closest to *query_emb*.
-
-        Returns its index and similarity, or None when all are in *skip_ids*.
-        """
-        best_idx = -1
-        best_sim = -1.0
-        for i in indices:
-            if chunks["ids"][i] in skip_ids:
-                continue
-            sim = sum(a * b for a, b in zip(query_emb, chunks["embeddings"][i]))
-            if sim > best_sim:
-                best_sim = sim
-                best_idx = i
-        if best_idx < 0:
-            return None
-        return best_idx, best_sim
 
     # ------------------------------------------------------------------
     # Helpers

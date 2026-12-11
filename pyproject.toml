@@ -68,19 +68,9 @@ line-length = 88
 [tool.ruff.lint]
 # SLF001: nothing reaches into another object's private attributes.  Code that
 # does breaks when the object is reorganised, though nothing about it changed.
-# C901, PLR0915: no function grows past the most complex and the longest one
-# there is today (see the two limits below).
+# C901, PLR0915: a function stays within ruff's defaults, a complexity of 10
+# and 50 statements.  tests/test_code_size.py caps the length of a module.
 select = ["E", "F", "I", "N", "UP", "RUF", "SLF001", "C901", "PLR0915"]
-
-# The limits are today's worst values, not a goal: ruff's own defaults are 10
-# and 50.  They only go down.  When the function that sets one is split, lower
-# it to the next worst.  tests/test_code_size.py does the same for the length
-# of a module.
-[tool.ruff.lint.mccabe]
-max-complexity = 11  # _recall_impl and _recall_single in recall/pipeline.py
-
-[tool.ruff.lint.pylint]
-max-statements = 54  # main of benchmarks/longmemeval/experiment.py; all else is within 50
 
 [tool.ruff.lint.per-file-ignores]
 # Tests may look inside what they test.
