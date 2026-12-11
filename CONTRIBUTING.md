@@ -300,6 +300,7 @@ myelin/               # Core library
   recall/             # Recall path modules
     pipeline.py       # The recall pipeline — what is searched, in which order
     stages.py         # What each ranking stage does to a score
+    explain.py        # How one result got its score, for debug-recall
     query_planner.py  # Auto-infers filters from query
     activation.py     # Hebbian co-access learning
     decay.py          # TTL pruning of stale memories

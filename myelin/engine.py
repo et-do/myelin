@@ -20,8 +20,9 @@ from typing import TYPE_CHECKING, Any
 from .background import DecayTimer
 from .backup import backup_data_dir
 from .config import MyelinSettings, settings
-from .models import MemoryMetadata, RecallResult, ScoreStep
+from .models import Memory, MemoryMetadata, RecallResult, ScoreStep
 from .recall import HebbianTracker, find_lru, find_stale
+from .recall.explain import explain
 from .stats import breakdown
 
 # myelin.store, the reranker and myelin.integrations pull in chromadb and,
@@ -38,6 +39,46 @@ logger = logging.getLogger(__name__)
 # Hard caps to reject absurdly large inputs at the API boundary.
 _MAX_CONTENT_CHARS = 500_000  # ~125K tokens
 _MAX_QUERY_CHARS = 10_000  # ~2.5K tokens
+
+
+def _rejected(reason: str) -> dict[str, Any]:
+    """What ``store`` returns for a memory it did not store."""
+    return {"status": "rejected", "id": None, "reason": reason}
+
+
+def _stored(
+    memory: Memory, chunks_stored: int, chars: int, project: str, scope: str
+) -> dict[str, Any]:
+    """Log a stored memory and say what ``store`` returns for it."""
+    status = "updated" if memory.replaced_id else "stored"
+    logger.info(
+        "store %s memory %s (%d chars, %d chunks)",
+        status,
+        memory.id,
+        chars,
+        max(chunks_stored, 1),
+        extra={
+            "memory_id": memory.id,
+            "project": project,
+            "scope": scope,
+            "chunks": max(chunks_stored, 1),
+            "replaced_id": memory.replaced_id,
+        },
+    )
+    result: dict[str, Any] = {"id": memory.id, "status": status, "reason": None}
+    if memory.replaced_id:
+        result["replaced"] = memory.replaced_id
+    if memory.redacted:
+        # Say what was blanked out, never the value itself.
+        result["redacted"] = memory.redacted
+        logger.info(
+            "store blanked out credentials in %s (%s)",
+            memory.id,
+            ", ".join(memory.redacted),
+        )
+    if chunks_stored > 1:
+        result["chunks"] = chunks_stored
+    return result
 
 
 class MemoryEngine:
@@ -211,23 +252,9 @@ class MemoryEngine:
         ``reason`` (``None`` on success) so callers have a stable shape to
         pattern-match against without key-existence checks.
         """
-        if len(content) > _MAX_CONTENT_CHARS:
-            return {
-                "status": "rejected",
-                "id": None,
-                "reason": f"content exceeds {_MAX_CONTENT_CHARS} char limit",
-            }
-        if self.cfg.secret_scan == "reject":
-            from .store.redaction import redact
-
-            kinds = redact(content)[1]
-            if kinds:
-                logger.info("store rejected: credential found (%s)", ", ".join(kinds))
-                return {
-                    "status": "rejected",
-                    "id": None,
-                    "reason": f"contains a credential ({', '.join(kinds)})",
-                }
+        refusal = self._refusal(content)
+        if refusal:
+            return _rejected(refusal)
         metadata = MemoryMetadata(
             project=project or None,
             language=language or None,
@@ -246,40 +273,9 @@ class MemoryEngine:
                     "store rejected: too short or near-duplicate",
                     extra={"project": project, "scope": scope},
                 )
-                return {
-                    "status": "rejected",
-                    "id": None,
-                    "reason": "too short or near-duplicate",
-                }
+                return _rejected("too short or near-duplicate")
             chunks_stored = hc.count() - count_before
-            status = "updated" if memory.replaced_id else "stored"
-            logger.info(
-                "store %s memory %s (%d chars, %d chunks)",
-                status,
-                memory.id,
-                len(content),
-                max(chunks_stored, 1),
-                extra={
-                    "memory_id": memory.id,
-                    "project": project,
-                    "scope": scope,
-                    "chunks": max(chunks_stored, 1),
-                    "replaced_id": memory.replaced_id,
-                },
-            )
-            result: dict[str, Any] = {"id": memory.id, "status": status, "reason": None}
-            if memory.replaced_id:
-                result["replaced"] = memory.replaced_id
-            if memory.redacted:
-                # Say what was blanked out, never the value itself.
-                result["redacted"] = memory.redacted
-                logger.info(
-                    "store blanked out credentials in %s (%s)",
-                    memory.id,
-                    ", ".join(memory.redacted),
-                )
-            if chunks_stored > 1:
-                result["chunks"] = chunks_stored
+            result = _stored(memory, chunks_stored, len(content), project, scope)
 
             # Explicit relationship injection — parse before auto-consolidation so
             # edges are immediately queryable without waiting for the next replay.
@@ -288,30 +284,9 @@ class MemoryEngine:
                 if rel_count:
                     result["relationships"] = rel_count
 
-            # Storage cap — evict LRU memories if we're over the limit.
-            # Pinned memories (thalamic relay) are never evicted.
-            if self.cfg.max_memories > 0:
-                current = hc.count()
-                if current > self.cfg.max_memories:
-                    n_evict = current - self.cfg.max_memories
-                    all_meta = hc.get_all_metadata()
-                    pinned_ids = {p["memory_id"] for p in self.thalamus.get_pinned()}
-                    evict_ids = find_lru(all_meta, n_evict, exclude_ids=pinned_ids)
-                    if evict_ids:
-                        hc.forget_batch(evict_ids)
-                        valid_ids = {m["id"] for m in all_meta} - set(evict_ids)
-                        self.hebbian.cleanup(valid_ids)
-                        self.thalamus.cleanup(valid_ids)
-                        result["evicted"] = len(evict_ids)
-                        logger.info(
-                            "cap eviction: %d memories removed (cap=%d)",
-                            len(evict_ids),
-                            self.cfg.max_memories,
-                            extra={
-                                "evicted": len(evict_ids),
-                                "cap": self.cfg.max_memories,
-                            },
-                        )
+            evicted = self._evict_over_cap()
+            if evicted:
+                result["evicted"] = evicted
 
             # Auto-consolidation: replay into neocortex every N stores
             self._store_count += 1
@@ -322,6 +297,49 @@ class MemoryEngine:
                 result["consolidation"] = consolidation_result
 
             return result
+
+    def _refusal(self, content: str) -> str | None:
+        """Why *content* is turned down before the store looks at it, if it is."""
+        if len(content) > _MAX_CONTENT_CHARS:
+            return f"content exceeds {_MAX_CONTENT_CHARS} char limit"
+        if self.cfg.secret_scan == "reject":
+            from .store.redaction import redact
+
+            kinds = redact(content)[1]
+            if kinds:
+                logger.info("store rejected: credential found (%s)", ", ".join(kinds))
+                return f"contains a credential ({', '.join(kinds)})"
+        return None
+
+    def _evict_over_cap(self) -> int:
+        """Storage cap: remove the least recently used memories over the limit.
+
+        Pinned memories (thalamic relay) are never evicted.  Returns how many
+        were removed.
+        """
+        if self.cfg.max_memories <= 0:
+            return 0
+        hc = self.hippocampus
+        current = hc.count()
+        if current <= self.cfg.max_memories:
+            return 0
+        n_evict = current - self.cfg.max_memories
+        all_meta = hc.get_all_metadata()
+        pinned_ids = {p["memory_id"] for p in self.thalamus.get_pinned()}
+        evict_ids = find_lru(all_meta, n_evict, exclude_ids=pinned_ids)
+        if not evict_ids:
+            return 0
+        hc.forget_batch(evict_ids)
+        valid_ids = {m["id"] for m in all_meta} - set(evict_ids)
+        self.hebbian.cleanup(valid_ids)
+        self.thalamus.cleanup(valid_ids)
+        logger.info(
+            "cap eviction: %d memories removed (cap=%d)",
+            len(evict_ids),
+            self.cfg.max_memories,
+            extra={"evicted": len(evict_ids), "cap": self.cfg.max_memories},
+        )
+        return len(evict_ids)
 
     def recall(
         self,
@@ -704,46 +722,18 @@ class MemoryEngine:
             results = self.hebbian.boost(results)
         hebbian_weights = self.hebbian.lookup_weights([r.memory.id for r in results])
 
-        def last(result: RecallResult, *stages: str) -> ScoreStep | None:
-            return next((s for s in reversed(result.steps) if s.stage in stages), None)
-
         debug_results = []
         for rank, r in enumerate(results, start=1):
-            similarity = last(r, "similarity")
-            reranked = last(r, "merged_reranker", "reranker")
             preview = self._scrub(r.memory.content)
             if len(preview) > 150:
                 preview = preview[:147] + "..."
             debug_results.append(
-                {
-                    "rank": rank,
-                    "id": r.memory.id,
-                    "final_score": round(r.score, 4),
-                    # Cosine similarity in the search that found the memory.
-                    "bi_encoder_sim": round(similarity.score, 4)
-                    if similarity
-                    else None,
-                    # The cross-encoder's raw score for (query, memory).
-                    "ce_score": (
-                        round(reranked.signal, 4)
-                        if reranked and reranked.signal is not None
-                        else None
-                    ),
-                    "hebbian_weight": hebbian_weights.get(r.memory.id, 0.0),
-                    "memory_type": r.memory.metadata.memory_type,
-                    "scope": r.memory.metadata.scope,
-                    "project": r.memory.metadata.project,
-                    "access_count": r.memory.access_count,
-                    "content_preview": preview,
-                    "steps": [
-                        {
-                            "stage": s.stage,
-                            "score": round(s.score, 4),
-                            "signal": None if s.signal is None else round(s.signal, 4),
-                        }
-                        for s in r.steps
-                    ],
-                }
+                explain(
+                    r,
+                    rank=rank,
+                    hebbian_weight=hebbian_weights.get(r.memory.id, 0.0),
+                    preview=preview,
+                )
             )
 
         return {

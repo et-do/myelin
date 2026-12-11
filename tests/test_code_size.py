@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-MAX_LINES = 770  # myelin/engine.py (768); next: myelin/recall/pipeline.py (725)
+MAX_LINES = 760  # myelin/engine.py (758); next: myelin/recall/pipeline.py (725)
 
 PACKAGE = Path(__file__).parent.parent / "myelin"
 
