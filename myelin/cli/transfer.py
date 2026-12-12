@@ -15,14 +15,28 @@ from pathlib import Path
 from typing import Any
 
 from ..engine import MemoryEngine
-from .command import Commands, arg
+from .command import (
+    Commands,
+    arg,
+    existing_file,
+    existing_folder,
+    existing_path,
+    file_to_write,
+    folder_to_write,
+)
 
 commands = Commands()
 
 
 @commands.add(
     "export",
-    arg("output", nargs="?", default="-", help="Output file (default: stdout)"),
+    arg(
+        "output",
+        nargs="?",
+        default="-",
+        type=file_to_write,
+        help="Output file (default: stdout)",
+    ),
     help="Export memories to JSON",
 )
 def cmd_export(args: argparse.Namespace, engine: MemoryEngine) -> None:
@@ -37,18 +51,31 @@ def cmd_export(args: argparse.Namespace, engine: MemoryEngine) -> None:
         print(f"Exported {len(export_data)} memories to {output}")
 
 
+def _exported(path: str) -> list[dict[str, Any]]:
+    """The memories in a file that ``myelin export`` wrote; exits if it is not one."""
+    try:
+        with open(path) as f:
+            data = json.load(f)
+    except ValueError:  # not JSON, or not text at all
+        data = None
+    if not isinstance(data, list) or not all(isinstance(mem, dict) for mem in data):
+        print(
+            f"{path} is not a list of memories as `myelin export` writes it.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    return data
+
+
 @commands.add(
     "import",
-    arg("input", help="JSON file to import"),
+    arg("input", type=existing_file, help="JSON file to import"),
     help="Import memories from JSON",
 )
 def cmd_import(args: argparse.Namespace, engine: MemoryEngine) -> None:
-    with open(args.input) as f:
-        data = json.load(f)
-
     stored = 0
     skipped = 0
-    for mem in data:
+    for mem in _exported(args.input):
         content = mem.get("content", "")
         if not content:
             skipped += 1
@@ -73,7 +100,7 @@ def cmd_import(args: argparse.Namespace, engine: MemoryEngine) -> None:
 
 @commands.add(
     "export-md",
-    arg("output_dir", help="Directory to write .md files into"),
+    arg("output_dir", type=folder_to_write, help="Directory to write .md files into"),
     arg(
         "--incremental",
         action="store_true",
@@ -143,7 +170,7 @@ def cmd_export_md(args: argparse.Namespace, engine: MemoryEngine) -> None:
 
 @commands.add(
     "import-md",
-    arg("input_dir", help="Directory containing .md files"),
+    arg("input_dir", type=existing_folder, help="Directory containing .md files"),
     arg(
         "--source",
         default="import-md",
@@ -220,7 +247,7 @@ def cmd_import_md(args: argparse.Namespace, engine: MemoryEngine) -> None:
 
 @commands.add(
     "ingest",
-    arg("path", help="File or directory to ingest"),
+    arg("path", type=existing_path, help="File or directory to ingest"),
     arg("--project", default="", help="Default project tag"),
     arg("--scope", default="", help="Default scope tag"),
     arg("--source", default="ingest", help="Source label (default: ingest)"),

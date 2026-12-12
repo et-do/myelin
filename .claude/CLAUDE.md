@@ -139,7 +139,11 @@ release-please builds the changelog from squash-commit **titles** only.
   (`cli/command.py`). It works on the engine it is handed and reads no
   settings of its own. The modules import nothing heavy at module level
   (`myelin.integrations` loads the ML stack). Every command has a test that
-  runs it through `main()`.
+  runs it through `main()`. An argument that names a file or a folder takes
+  one of the types in `cli/command.py`, so a path that cannot be used is
+  reported before the command runs. An error whose text tells the user what
+  to do is listed in `errors.ACTIONABLE` when any command or tool can raise
+  it, and caught in the command when only that command can.
 - `Hippocampus` (`store/hippocampus.py`) stores, forgets and reads back;
   `ChromaStore` (`store/chroma.py`) owns ChromaDB; `RecallPipeline`
   (`recall/pipeline.py`) finds memories for a query. Recall is built on the
