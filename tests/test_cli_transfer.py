@@ -107,6 +107,66 @@ class TestExportAndImport:
         assert capsys.readouterr().out == "Imported 1 memories (1 skipped).\n"
 
 
+class TestAPathThatCannotBeUsed:
+    """The command says in a line what is wrong with the path, and does not start."""
+
+    @pytest.mark.parametrize(
+        ("command", "path", "problem"),
+        [
+            ("import", "missing.json", "does not exist"),
+            ("import", "a-folder", "is not a file"),
+            ("import-md", "missing", "does not exist"),
+            ("import-md", "a-file.txt", "is not a folder"),
+            ("ingest", "missing", "does not exist"),
+            ("obsidian-import", "missing", "does not exist"),
+            ("obsidian-import", "a-folder", "has no Memories folder"),
+            ("export", "missing/memories.json", "does not exist"),
+            ("export", "a-folder", "is a folder"),
+            ("export-md", "a-file.txt", "is not a folder"),
+            ("obsidian-export", "a-file.txt", "is not a folder"),
+        ],
+    )
+    def test_the_command_names_the_path_and_the_problem(
+        self,
+        command: str,
+        path: str,
+        problem: str,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        (tmp_path / "a-folder").mkdir()
+        (tmp_path / "a-file.txt").write_text("text")
+        target = str(tmp_path / path)
+
+        with pytest.raises(SystemExit) as stopped:
+            run(command, target)
+
+        assert stopped.value.code == 2
+        message = capsys.readouterr().err
+        assert problem in message
+        assert f"myelin {command}: error:" in message
+
+    @pytest.mark.parametrize(
+        "written", ["not json", "{}", '["a line of text"]', "\x00\xff\xfe"]
+    )
+    def test_import_refuses_a_file_that_is_no_export(
+        self,
+        written: str,
+        tmp_path: Path,
+        tmp_settings: MyelinSettings,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        source = tmp_path / "notes.json"
+        source.write_bytes(written.encode("latin-1"))
+
+        with pytest.raises(SystemExit) as stopped:
+            run("import", str(source))
+
+        assert stopped.value.code == 1
+        assert f"{source} is not a list of memories" in capsys.readouterr().err
+        assert stored_in(tmp_settings) == []
+
+
 class TestIncrementalMarkdown:
     def test_a_second_export_writes_only_what_is_new(
         self,

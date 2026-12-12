@@ -6,14 +6,23 @@ import argparse
 from pathlib import Path
 
 from ..engine import MemoryEngine
-from .command import Commands, arg
+from .command import Commands, arg, existing_folder, folder_to_write
 
 commands = Commands()
 
 
+def _exported_vault(text: str) -> str:
+    """Argument type: a vault as ``obsidian-export`` writes it."""
+    if not (Path(existing_folder(text)) / "Memories").is_dir():
+        raise argparse.ArgumentTypeError(
+            f"{text} has no Memories folder, so obsidian-export did not write it"
+        )
+    return text
+
+
 @commands.add(
     "obsidian-export",
-    arg("vault", help="Path to the Obsidian vault root"),
+    arg("vault", type=folder_to_write, help="Path to the Obsidian vault root"),
     arg("--project", default="", help="Filter by project"),
     arg(
         "--type",
@@ -66,7 +75,7 @@ def cmd_obsidian_export(args: argparse.Namespace, engine: MemoryEngine) -> None:
 
 @commands.add(
     "obsidian-import",
-    arg("vault", help="Path to the Obsidian vault root"),
+    arg("vault", type=_exported_vault, help="Path to the Obsidian vault root"),
     arg(
         "--source",
         default="obsidian-import",
