@@ -121,6 +121,8 @@ class DataDirLock:
                     raise DataDirLockedError(
                         f"Another Myelin process has been working on "
                         f"{self._path.parent} for more than {wait_seconds:g} seconds."
+                        f"  Try again when it has finished; `myelin reindex` "
+                        f"is the command that takes that long."
                     ) from None
                 time.sleep(pause)
                 pause = min(pause * 2, 0.002)

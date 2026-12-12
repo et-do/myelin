@@ -822,7 +822,7 @@ embeds every memory and summary again and builds the vector index anew from the 
 - **A release before 0.7.0 damaged the index.** Those releases let two editors on one data directory overwrite each other's index, after which some memories are stored but have no vector: they are never found, and searching such an index can fail or stop the server. `myelin status` then reports `"vector_index": "damaged: ..."`, and recall and store answer with an error that names this command instead of searching. The text of every memory is still there, and `myelin reindex` gives each one its vector back.
 - **The embedding model changed** (next section).
 
-Back up first (`myelin backup <folder>`). The old index stays in place until the new one is complete, so a run that is interrupted changes nothing. Other clients wait while it runs and give up after a minute. It takes about a minute per 5,000 short memories on a laptop CPU and longer for long documents, so run a large one while your editors are idle.
+Back up first (`myelin backup <folder>`). The old index stays in place until the new one is complete, so a run that is interrupted changes nothing. Other clients wait while it runs and give up after a minute, with a message that says another process is at work. It takes about a minute per 5,000 short memories on a laptop CPU and longer for long documents, so run a large one while your editors are idle.
 
 ### Embedding model changes
 

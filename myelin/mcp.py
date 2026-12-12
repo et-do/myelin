@@ -25,7 +25,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from . import __version__
 from .config import MyelinSettings
 from .engine import MemoryEngine
-from .errors import DamagedIndexError
+from .errors import ACTIONABLE
 from .log import request_id, setup_logging, suppress_noisy_loggers
 
 logger = logging.getLogger(__name__)
@@ -105,9 +105,9 @@ def _track(operation: str) -> Iterator[None]:
         yield
         dt = (time.monotonic() - t0) * 1000
         logger.info("%s completed in %.1fms", operation, dt)
-    except DamagedIndexError as exc:
+    except ACTIONABLE as exc:
         # The SDK tells the client what a ToolError says and nothing of any
-        # other exception.  This one says what the user has to do.
+        # other exception.  These say what the user has to do.
         logger.warning("%s refused: %s", operation, exc)
         raise ToolError(str(exc)) from exc
     except Exception:

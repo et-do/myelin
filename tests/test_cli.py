@@ -14,6 +14,7 @@ import pytest
 from myelin.cli import main
 from myelin.config import MyelinSettings
 from myelin.engine import MemoryEngine
+from myelin.lock import DataDirLock
 from tests.store.damaged_directory import damage, memory
 
 
@@ -198,6 +199,31 @@ class TestADamagedIndex:
 
         assert stop.value.code == 1
         assert "run `myelin reindex`" in capsys.readouterr().err
+
+
+class TestADirectoryAnotherProcessKeeps:
+    def test_a_command_gives_up_with_the_reason_and_no_traceback(
+        self,
+        tmp_settings: MyelinSettings,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        monkeypatch.setattr("myelin.store.chroma._TURN_WAIT_SECONDS", 0.2)
+        other = DataDirLock(tmp_settings.data_dir)
+        other.acquire()
+        try:
+            with (
+                patch("sys.argv", ["myelin", "stats"]),
+                pytest.raises(SystemExit) as stop,
+            ):
+                main()
+        finally:
+            other.release()
+
+        assert stop.value.code == 1
+        err = capsys.readouterr().err
+        assert "Another Myelin process" in err
+        assert "Traceback" not in err
 
 
 class TestCmdScan:
