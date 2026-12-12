@@ -20,7 +20,7 @@ import sys
 from .. import __version__
 from ..config import settings
 from ..engine import MemoryEngine
-from ..errors import DamagedIndexError
+from ..errors import ACTIONABLE
 from ..log import setup_logging, suppress_noisy_loggers
 from . import debug_recall, github, obsidian, operations, stats, transfer
 
@@ -55,7 +55,7 @@ def main() -> None:
     engine = MemoryEngine(settings)
     try:
         commands[args.command].run(args, engine)
-    except DamagedIndexError as exc:
+    except ACTIONABLE as exc:
         print(exc, file=sys.stderr)
         sys.exit(1)
     finally:

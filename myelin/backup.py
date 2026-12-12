@@ -87,7 +87,7 @@ def backup_data_dir(data_dir: Path, dest: Path) -> dict[str, Any]:
         try:
             turn.acquire(_LOCK_WAIT_SECONDS)
         except DataDirLockedError as exc:
-            raise BackupError(f"{exc} Try again") from exc
+            raise BackupError(str(exc).rstrip(".")) from exc
         try:
             _copy_chroma(data_dir / "chroma", work / "chroma")
         finally:

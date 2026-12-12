@@ -19,6 +19,7 @@ from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 import myelin.mcp as server
 from myelin.config import MyelinSettings
 from myelin.engine import MemoryEngine
+from myelin.lock import DataDirLock
 from tests.store.damaged_directory import damage
 
 
@@ -108,6 +109,27 @@ class TestADamagedIndex:
 
         assert status["memory_count"] == 24
         assert status["vector_index"].startswith("damaged: 20 ")
+
+
+class TestADirectoryAnotherProcessKeeps:
+    """A call that gives up waiting for another Myelin process says why."""
+
+    def test_the_client_is_told_what_it_waited_for(
+        self, tmp_settings: MyelinSettings, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        server.configure(tmp_settings)
+        server.store("Stored before the other process takes the directory")
+        monkeypatch.setattr("myelin.store.chroma._TURN_WAIT_SECONDS", 0.2)
+        other = DataDirLock(tmp_settings.data_dir)
+        other.acquire()
+        try:
+            with pytest.raises(ToolError, match="Another Myelin process") as refusal:
+                anyio.run(server.mcp.call_tool, "recall", {"query": "anything"})
+        finally:
+            other.release()
+
+        assert not isinstance(refusal.value, UnexpectedToolError)
+        assert "Try again" in str(refusal.value)
 
 
 class TestConfigure:

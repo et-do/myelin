@@ -237,9 +237,13 @@ class TestTakesItsTurn:
 
         with (
             DataDirLock(data_dir),
-            pytest.raises(BackupError, match=r"more than 0\.2 seconds\. Try again"),
+            pytest.raises(BackupError, match=r"more than 0\.2 seconds\.  Try") as error,
         ):
             backup_data_dir(data_dir, dest)
+
+        # The command prints the text as a sentence and ends it itself.
+        assert str(error.value).count("Try again") == 1
+        assert not str(error.value).endswith(".")
 
         assert _leftovers(dest) == []
 
