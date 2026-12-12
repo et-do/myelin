@@ -25,7 +25,13 @@ from .chunking import chunk
 from .neocortex import SemanticNetwork
 from .perirhinal import summarise
 from .prefrontal import classify_memory_type
-from .records import EmbeddedMemory, attach_context, chroma_metadata, records_of
+from .records import (
+    EmbeddedMemory,
+    attach_context,
+    chroma_metadata,
+    records_of,
+    summaries_of,
+)
 from .redaction import redact
 
 if TYPE_CHECKING:
@@ -514,10 +520,12 @@ class Hippocampus:
         """Store memories that come with their chunks and their vectors.
 
         Writes the records :meth:`store` would write, without what makes
-        ``store`` slow or selective: nothing is chunked or embedded, no
-        duplicate is looked for and no credential is blanked out.  For bulk
-        loads of text that is known, such as the benchmarks' conversations.
-        Returns the number of chunks written.
+        ``store`` slow or selective: nothing is chunked, summarised or
+        embedded, no duplicate is looked for and no credential is blanked
+        out.  The caller hands over everything ``store`` would have made,
+        the summary of each chunk of a long memory included; what it leaves
+        out is not stored.  For bulk loads of text that is known, such as the
+        benchmarks' conversations.  Returns the number of chunks written.
         """
         ids: list[str] = []
         documents: list[str] = []
@@ -526,6 +534,7 @@ class Hippocampus:
         summaries: list[tuple[str, str, Sequence[float]]] = []
         for item in memories:
             parent_id = uuid4().hex if len(item.segments) > 1 else None
+            first = len(ids)
             for segment, vector in zip(item.segments, item.embeddings):
                 meta = item.metadata
                 if parent_id:
@@ -538,10 +547,7 @@ class Hippocampus:
                 documents.append(segment)
                 vectors.append(list(vector))
                 metadatas.append(record)
-            if item.summary and item.summary_embedding is not None:
-                summaries.append(
-                    (parent_id or ids[-1], item.summary, item.summary_embedding)
-                )
+            summaries.extend(summaries_of(item, parent_id, ids[first:]))
         with self._chroma.turn(changes_vectors=True):
             for start in range(0, len(ids), _LOAD_BATCH):
                 end = start + _LOAD_BATCH

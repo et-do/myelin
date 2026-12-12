@@ -31,6 +31,31 @@ class EmbeddedMemory:
     metadata: MemoryMetadata
     summary: str = ""
     summary_embedding: Sequence[float] | None = None
+    # For a memory of several chunks, the summary of each chunk and its vector,
+    # in the order of the segments; "" for a chunk that has none.
+    segment_summaries: Sequence[str] = ()
+    segment_summary_embeddings: Sequence[Sequence[float]] = ()
+
+
+def summaries_of(
+    item: EmbeddedMemory, parent_id: str | None, chunk_ids: Sequence[str]
+) -> list[tuple[str, str, Sequence[float]]]:
+    """The summaries ``store`` writes for *item*: (what it is of, text, vector).
+
+    One of the memory as a whole and, when it has several chunks, one of each
+    chunk.  *parent_id* is None for a memory of one chunk.
+    """
+    found: list[tuple[str, str, Sequence[float]]] = []
+    if item.summary and item.summary_embedding is not None:
+        found.append((parent_id or chunk_ids[-1], item.summary, item.summary_embedding))
+    if parent_id:
+        of_chunks = zip(
+            chunk_ids, item.segment_summaries, item.segment_summary_embeddings
+        )
+        found.extend(
+            (chunk_id, text, vector) for chunk_id, text, vector in of_chunks if text
+        )
+    return found
 
 
 def memory_of(record_id: str, content: str, chroma_meta: dict[str, Any]) -> Memory:

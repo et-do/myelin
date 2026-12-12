@@ -31,12 +31,15 @@ def _prepared(text: str, **metadata: Any) -> EmbeddedMemory:
     embedder = WordHashEmbedder()
     segments = chunk(text, max_chars=1000, overlap_chars=200)
     summary = summarise(text)
+    of_segments = [summarise(segment) or "" for segment in segments]
     return EmbeddedMemory(
         segments=segments,
         embeddings=[embedder.encode(segment).tolist() for segment in segments],
         metadata=MemoryMetadata(**metadata, memory_type=classify_memory_type(text)),
         summary=summary or "",
         summary_embedding=embedder.encode(summary).tolist() if summary else None,
+        segment_summaries=of_segments,
+        segment_summary_embeddings=[embedder.encode(s).tolist() for s in of_segments],
     )
 
 
@@ -85,8 +88,15 @@ class TestLoadEmbedded:
         parents = {record["metadata"]["parent_id"] for record in ours["memories"]}
         assert len(parents) == 1
         assert not parents & {record["id"] for record in ours["memories"]}
-        (summary,) = ours["summaries"]  # one for the memory, given by the caller
-        assert summary["metadata"]["parent_id"] in parents
+        # store() writes a summary for the memory and one for each chunk.
+        chunk_ids = {record["id"] for record in ours["memories"]}
+        assert {s["metadata"]["parent_id"] for s in ours["summaries"]} == (
+            parents | chunk_ids
+        )
+        text_and_vector = lambda s: (s["content"], s["vector"])  # noqa: E731
+        assert sorted(map(text_and_vector, ours["summaries"])) == (
+            sorted(map(text_and_vector, theirs["summaries"]))
+        )
 
     def test_what_was_loaded_is_recalled(self) -> None:
         store = _store()

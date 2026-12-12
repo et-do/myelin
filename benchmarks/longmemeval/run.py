@@ -27,7 +27,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from itertools import combinations
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 # Load .env before any HF/torch imports
 _env_path = Path(__file__).resolve().parents[2] / ".env"
@@ -101,8 +101,81 @@ def _build_semantic_network(
     return neo
 
 
+Instance = dict[str, Any]
+
+
+def _new_store(
+    instance: Instance,
+    cfg: MyelinSettings,
+    embedder: SentenceTransformer | None,
+    client: Any | None,
+    reranker: Neocortex | None,
+) -> Hippocampus:
+    """An empty store for one instance, with the entity network of its sessions."""
+    texts = [flatten_session(session) for session in instance["haystack_sessions"]]
+    return Hippocampus(
+        cfg=cfg,
+        embedder=embedder,
+        ephemeral=True,
+        client=client,
+        reranker=reranker,
+        semantic_network=_build_semantic_network(texts, cfg),
+    )
+
+
+def _session_metadata(instance: Instance, i: int, **more: Any) -> MemoryMetadata:
+    """What session *i* is stored with: its id as the scope, its date as a tag."""
+    dates = instance["haystack_dates"]
+    return MemoryMetadata(
+        scope=f"session_{instance['haystack_session_ids'][i]}",
+        tags=[dates[i]] if i < len(dates) else [],
+        **more,
+    )
+
+
+def store_live(hc: Hippocampus, instance: Instance) -> None:
+    """Store every session of *instance* the way a user's memories are stored."""
+    for i, session in enumerate(instance["haystack_sessions"]):
+        hc.store(flatten_session(session), _session_metadata(instance, i))
+
+
+def _session_id(scope: str | None) -> str:
+    """The session a result belongs to: its scope is ``session_<id>``."""
+    if scope and scope.startswith("session_"):
+        return scope.removeprefix("session_")
+    return ""
+
+
+def _answer(hc: Hippocampus, instance: Instance, n_results: int) -> dict[str, Any]:
+    """Recall for the instance's question: the text found and its sessions."""
+    results = hc.recall(
+        instance["question"],
+        n_results=n_results,
+        # The question's date, for time-cell temporal boosting.
+        reference_date=_parse_question_date(instance.get("question_date", "")),
+    )
+    if results:
+        hypothesis = "\n---\n".join(r.memory.content for r in results)
+    else:
+        hypothesis = "I don't have information about that."
+    return {
+        "question_id": instance["question_id"],
+        "hypothesis": hypothesis,
+        "ranked": [
+            {
+                "session_id": _session_id(r.memory.metadata.scope),
+                "score": round(r.score, 4),
+            }
+            for r in results
+        ],
+        "n_stored": hc.count(),
+        "n_retrieved": len(results),
+        "top_score": round(results[0].score, 4) if results else 0.0,
+    }
+
+
 def run_instance(
-    instance: dict[str, Any],
+    instance: Instance,
     data_dir: Path,
     n_results: int = 5,
     embedder: SentenceTransformer | None = None,
@@ -115,112 +188,34 @@ def run_instance(
     and retrieval metadata for analysis.
     """
     cfg = MyelinSettings(data_dir=data_dir)
-
-    # Store each session
-    session_ids = instance["haystack_session_ids"]
-    dates = instance["haystack_dates"]
-    sessions = instance["haystack_sessions"]
-
-    all_texts: list[str] = []
-    for i, session in enumerate(sessions):
-        text = flatten_session(session)
-        all_texts.append(text)
-
-    # Build semantic network from entity co-occurrence
-    neo = _build_semantic_network(all_texts, cfg)
-
-    hc = Hippocampus(
-        cfg=cfg,
-        embedder=embedder,
-        ephemeral=True,
-        client=client,
-        reranker=reranker,
-        semantic_network=neo,
-    )
-
-    for i, text in enumerate(all_texts):
-        metadata = MemoryMetadata(
-            scope=f"session_{session_ids[i]}",
-            tags=[dates[i]] if i < len(dates) else [],
-        )
-        hc.store(text, metadata)
-
-    # Parse question_date for time-cell temporal boosting
-    ref_date = _parse_question_date(instance.get("question_date", ""))
-
-    # Recall
-    results = hc.recall(
-        instance["question"],
-        n_results=n_results,
-        reference_date=ref_date,
-    )
-
-    # Build hypothesis from top results
-    if results:
-        hypothesis = "\n---\n".join(r.memory.content for r in results)
-    else:
-        hypothesis = "I don't have information about that."
-
-    # Extract per-result metadata for scoring.
-    # scope is "session_<id>" — strip the prefix to get the raw session id.
-    ranked: list[dict[str, Any]] = []
-    for r in results:
-        scope = r.memory.metadata.scope or ""
-        sid = scope.removeprefix("session_") if scope.startswith("session_") else ""
-        ranked.append({"session_id": sid, "score": round(r.score, 4)})
-
-    return {
-        "question_id": instance["question_id"],
-        "hypothesis": hypothesis,
-        "ranked": ranked,
-        "n_stored": hc.count(),
-        "n_retrieved": len(results),
-        "top_score": round(results[0].score, 4) if results else 0.0,
-    }
+    hc = _new_store(instance, cfg, embedder, client, reranker)
+    store_live(hc, instance)
+    return _answer(hc, instance, n_results)
 
 
 # ------------------------------------------------------------------
 # Cached path — uses pre-computed embeddings from cache.py
 # ------------------------------------------------------------------
 
-CacheData = tuple["np.ndarray[Any, Any]", "np.ndarray[Any, Any]", dict[str, Any]]
+
+class Cache(NamedTuple):
+    """The vectors ``cache.py`` computed beforehand, and where each belongs."""
+
+    embeddings: np.ndarray[Any, Any]  # one row per chunk
+    gist_embeddings: np.ndarray[Any, Any]  # one row per session
+    chunk_gist_embeddings: np.ndarray[Any, Any]  # one row per chunk
+    index: dict[str, Any]
 
 
-def load_cache(data_file: str) -> CacheData | None:
-    """Load pre-computed embedding cache for *data_file*, if available."""
-    data_path = Path(data_file)
-    cache_dir = data_path.parent.parent / "cache"
-    stem = data_path.stem
-
-    emb_path = cache_dir / f"{stem}_embeddings.npy"
-    gist_path = cache_dir / f"{stem}_gists.npy"
-    index_path = cache_dir / f"{stem}_index.json"
-
-    if not (emb_path.exists() and gist_path.exists() and index_path.exists()):
-        return None
-
-    print(f"Loading embedding cache from {cache_dir}/ ...")
-    embeddings: np.ndarray[Any, Any] = np.load(emb_path)
-    gist_embeddings: np.ndarray[Any, Any] = np.load(gist_path)
-    index = json.loads(index_path.read_text())
-
-    # Validate cache was built with same config
-    cfg = MyelinSettings()
+def _mismatches(index: dict[str, Any], cfg: MyelinSettings) -> list[str]:
+    """Why the cache does not describe what the code stores now; empty if it does."""
     mismatches: list[str] = []
-    if index.get("model") != cfg.embedding_model:
-        mismatches.append(
-            f"model: cache={index.get('model')} vs config={cfg.embedding_model}"
-        )
-    if index.get("chunk_max_chars") != cfg.chunk_max_chars:
-        mismatches.append(
-            f"chunk_max_chars: cache={index.get('chunk_max_chars')} "
-            f"vs config={cfg.chunk_max_chars}"
-        )
-    if index.get("chunk_overlap_chars") != cfg.chunk_overlap_chars:
-        mismatches.append(
-            f"chunk_overlap_chars: cache={index.get('chunk_overlap_chars')} "
-            f"vs config={cfg.chunk_overlap_chars}"
-        )
+    for setting in ("embedding_model", "chunk_max_chars", "chunk_overlap_chars"):
+        key = "model" if setting == "embedding_model" else setting
+        if index.get(key) != getattr(cfg, setting):
+            mismatches.append(
+                f"{key}: cache={index.get(key)} vs config={getattr(cfg, setting)}"
+            )
     probe = index.get("probe")
     if probe is None:
         mismatches.append("built before the cache kept a check of its own contents")
@@ -229,6 +224,26 @@ def load_cache(data_file: str) -> CacheData | None:
             "chunking or summarising has changed since: the cached vectors "
             "belong to other chunks and summaries than the code makes now"
         )
+    return mismatches
+
+
+def load_cache(data_file: str) -> Cache | None:
+    """Load pre-computed embedding cache for *data_file*, if available."""
+    data_path = Path(data_file)
+    cache_dir = data_path.parent.parent / "cache"
+    stem = data_path.stem
+    index_path = cache_dir / f"{stem}_index.json"
+    arrays = [
+        cache_dir / f"{stem}_{name}.npy"
+        for name in ("embeddings", "gists", "chunk_gists")
+    ]
+    if not index_path.exists():
+        return None
+
+    print(f"Loading embedding cache from {cache_dir}/ ...")
+    index = json.loads(index_path.read_text())
+    mismatches = _mismatches(index, MyelinSettings())
+    mismatches += [f"{path.name} is missing" for path in arrays if not path.exists()]
     if mismatches:
         print("WARNING: Cache config mismatch — rebuild with cache.py!")
         for m in mismatches:
@@ -236,19 +251,73 @@ def load_cache(data_file: str) -> CacheData | None:
         print("Falling back to live encoding.")
         return None
 
+    embeddings, gist_embeddings, chunk_gist_embeddings = (
+        np.load(path) for path in arrays
+    )
     print(
         f"  {embeddings.shape[0]} chunk embeddings, "
         f"{gist_embeddings.shape[0]} gist embeddings"
     )
-    return embeddings, gist_embeddings, index
+    return Cache(embeddings, gist_embeddings, chunk_gist_embeddings, index)
+
+
+def _from_cache(
+    cache: Cache, entry: dict[str, Any], segments: list[str], metadata: MemoryMetadata
+) -> EmbeddedMemory:
+    """One session with the vectors and the summaries the cache holds for it.
+
+    load_cache has checked that the code still makes the same chunks and
+    summaries as on the day the vectors were computed.
+    """
+    start, end = entry["chunk_range"]
+    gist = cache.index["gists"][entry["gist_idx"]]
+    return EmbeddedMemory(
+        segments=segments,
+        embeddings=cache.embeddings[start:end].tolist(),
+        metadata=metadata,
+        summary=gist or "",
+        summary_embedding=(
+            cache.gist_embeddings[entry["gist_idx"]].tolist() if gist else None
+        ),
+        segment_summaries=cache.index["chunk_gists"][start:end],
+        segment_summary_embeddings=cache.chunk_gist_embeddings[start:end].tolist(),
+    )
+
+
+def store_from_cache(
+    hc: Hippocampus, instance: Instance, cache: Cache, cfg: MyelinSettings
+) -> None:
+    """Store every session of *instance* with the vectors of the cache.
+
+    The store then holds what :func:`store_live` leaves in it (a test compares
+    the two), without the embedding and without ``store()``'s duplicate check.
+    """
+    prepared: list[EmbeddedMemory] = []
+    for i, session in enumerate(instance["haystack_sessions"]):
+        text = flatten_session(session)
+        entry = cache.index["sessions"].get(str(instance["haystack_session_ids"][i]))
+        # Re-chunk (fast, deterministic)
+        segments = chunk(
+            text,
+            max_chars=cfg.chunk_max_chars,
+            overlap_chars=cfg.chunk_overlap_chars,
+        )
+        if entry is None or len(segments) != len(range(*entry["chunk_range"])):
+            # Not in the cache, or cut differently now: store it live.
+            hc.store(text, _session_metadata(instance, i))
+            continue
+        metadata = _session_metadata(
+            instance, i, memory_type=classify_memory_type(text)
+        )
+        prepared.append(_from_cache(cache, entry, segments, metadata))
+    # One bulk load, which skips store()'s embedding and duplicate check.
+    hc.load_embedded(prepared)
 
 
 def run_instance_cached(
-    instance: dict[str, Any],
+    instance: Instance,
     data_dir: Path,
-    cache_embeddings: np.ndarray[Any, Any],
-    cache_gist_embeddings: np.ndarray[Any, Any],
-    cache_index: dict[str, Any],
+    cache: Cache,
     n_results: int = 5,
     embedder: SentenceTransformer | None = None,
     client: Any | None = None,
@@ -256,124 +325,14 @@ def run_instance_cached(
 ) -> dict[str, Any]:
     """Store sessions using pre-computed embeddings, then recall normally.
 
-    Bypasses the gate check and encoder for the store phase —
-    only the recall query embedding is computed live.
+    Only the recall query is embedded here.
     """
     cfg = MyelinSettings(data_dir=data_dir)
-
-    session_ids = instance["haystack_session_ids"]
-    dates = instance["haystack_dates"]
-    sessions = instance["haystack_sessions"]
-
-    # Flatten all sessions first for semantic network building
-    all_texts: list[str] = [flatten_session(s) for s in sessions]
-
-    # Build semantic network from entity co-occurrence
-    neo = _build_semantic_network(all_texts, cfg)
-
-    hc = Hippocampus(
-        cfg=cfg,
-        embedder=embedder,
-        ephemeral=True,
-        client=client,
-        reranker=reranker,
-        semantic_network=neo,
-    )
-
-    # Collect every session with its cached vectors for one bulk load
-    prepared: list[EmbeddedMemory] = []
-
-    for i, session in enumerate(sessions):
-        sid = str(session_ids[i])
-        text = flatten_session(session)
-
-        session_cache = cache_index["sessions"].get(sid)
-        if session_cache is None:
-            # Not in cache — fall back to live store
-            metadata = MemoryMetadata(
-                scope=f"session_{sid}",
-                tags=[dates[i]] if i < len(dates) else [],
-            )
-            hc.store(text, metadata)
-            continue
-
-        # Re-chunk (fast, deterministic)
-        segments = chunk(
-            text,
-            max_chars=cfg.chunk_max_chars,
-            overlap_chars=cfg.chunk_overlap_chars,
-        )
-
-        chunk_start, chunk_end = session_cache["chunk_range"]
-        if len(segments) != (chunk_end - chunk_start):
-            # Chunk config changed — fall back to live store
-            metadata = MemoryMetadata(
-                scope=f"session_{sid}",
-                tags=[dates[i]] if i < len(dates) else [],
-            )
-            hc.store(text, metadata)
-            continue
-
-        # The summary and its vector come from the cache, like the chunks'
-        # vectors; load_cache has checked that the code still makes the same.
-        gist = cache_index["gists"][session_cache["gist_idx"]]
-        prepared.append(
-            EmbeddedMemory(
-                segments=segments,
-                embeddings=[
-                    cache_embeddings[chunk_start + j].tolist()
-                    for j in range(len(segments))
-                ],
-                metadata=MemoryMetadata(
-                    scope=f"session_{sid}",
-                    tags=[dates[i]] if i < len(dates) else [],
-                    memory_type=classify_memory_type(text),
-                ),
-                summary=gist or "",
-                summary_embedding=(
-                    cache_gist_embeddings[session_cache["gist_idx"]].tolist()
-                    if gist
-                    else None
-                ),
-            )
-        )
-
-    # One bulk load, which skips store()'s embedding and duplicate check.
-    hc.load_embedded(prepared)
-
-    # Parse question_date for time-cell temporal boosting
-    ref_date = _parse_question_date(instance.get("question_date", ""))
-
-    # Recall as normal — only the query gets embedded here
-    results = hc.recall(
-        instance["question"],
-        n_results=n_results,
-        reference_date=ref_date,
-    )
-
-    # Build output (identical format to run_instance)
-    if results:
-        hypothesis = "\n---\n".join(r.memory.content for r in results)
-    else:
-        hypothesis = "I don't have information about that."
-
-    ranked: list[dict[str, Any]] = []
-    for r in results:
-        scope = r.memory.metadata.scope or ""
-        raw_sid = scope.removeprefix("session_") if scope.startswith("session_") else ""
-        ranked.append({"session_id": raw_sid, "score": round(r.score, 4)})
-
-    return {
-        "question_id": instance["question_id"],
-        "hypothesis": hypothesis,
-        "ranked": ranked,
-        "n_stored": hc.count(),
-        "n_retrieved": len(results),
-        "top_score": round(results[0].score, 4) if results else 0.0,
-    }
+    hc = _new_store(instance, cfg, embedder, client, reranker)
+    store_from_cache(hc, instance, cache, cfg)
+    return _answer(hc, instance, n_results)
 
 
-Instance = dict[str, Any]
 RunOne = Callable[[Instance], dict[str, Any]]
 
 
@@ -436,7 +395,7 @@ def _runner(data_file: str, n_results: int, workers: int) -> RunOne:
             return run_instance_cached(
                 inst,
                 dummy_dir,
-                *cache,
+                cache,
                 n_results,
                 embedder=embedder,
                 client=shared_client,
