@@ -252,7 +252,10 @@ class ChromaStore:
     def close(self) -> None:
         """Give up ChromaDB's files and memory.
 
-        A later operation opens them again.
+        On a data directory a later operation opens them again.  A store in
+        memory ends here: its collections are deleted, because ChromaDB keeps
+        every collection of a process until then and each one slows down the
+        stores that come after it.
         """
         with self._lock:
             if self._shared is not None:
@@ -261,6 +264,10 @@ class ChromaStore:
                     # The next store loads the index from disk and looks at
                     # it with fresh eyes.
                     self._index.unreadable = None
+            elif self._memories is not None:
+                for name in (self._memories_name, self._summaries_name):
+                    self._client.delete_collection(name)
+                self._memories = None
 
     # ------------------------------------------------------------------
     # An index that lacks vectors

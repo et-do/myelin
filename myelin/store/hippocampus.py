@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -25,13 +25,7 @@ from .chunking import chunk
 from .neocortex import SemanticNetwork
 from .perirhinal import summarise
 from .prefrontal import classify_memory_type
-from .records import (
-    EmbeddedMemory,
-    attach_context,
-    chroma_metadata,
-    records_of,
-    summaries_of,
-)
+from .records import attach_context, chroma_metadata, records_of
 from .redaction import redact
 
 if TYPE_CHECKING:
@@ -42,9 +36,6 @@ if TYPE_CHECKING:
 suppress_noisy_loggers()
 
 logger = logging.getLogger(__name__)
-
-# ChromaDB limits how many records one call may add.
-_LOAD_BATCH = 5000
 
 
 class _LazyEmbedder:
@@ -515,50 +506,6 @@ class Hippocampus:
                 )
             findings.extend(self._chroma.summaries.scan_credentials(fix=fix))
             return findings
-
-    def load_embedded(self, memories: Iterable[EmbeddedMemory]) -> int:
-        """Store memories that come with their chunks and their vectors.
-
-        Writes the records :meth:`store` would write, without what makes
-        ``store`` slow or selective: nothing is chunked, summarised or
-        embedded, no duplicate is looked for and no credential is blanked
-        out.  The caller hands over everything ``store`` would have made,
-        the summary of each chunk of a long memory included; what it leaves
-        out is not stored.  For bulk loads of text that is known, such as the
-        benchmarks' conversations.  Returns the number of chunks written.
-        """
-        ids: list[str] = []
-        documents: list[str] = []
-        vectors: list[list[float]] = []
-        metadatas: list[dict[str, str | int | float]] = []
-        summaries: list[tuple[str, str, Sequence[float]]] = []
-        for item in memories:
-            parent_id = uuid4().hex if len(item.segments) > 1 else None
-            first = len(ids)
-            for segment, vector in zip(item.segments, item.embeddings):
-                meta = item.metadata
-                if parent_id:
-                    meta = meta.model_copy(update={"parent_id": parent_id})
-                memory = Memory(content=segment, metadata=meta)
-                record = chroma_metadata(memory, item.metadata.tags)
-                # Always set, so recall can filter on it for one chunk or many.
-                record["parent_id"] = parent_id or memory.id
-                ids.append(memory.id)
-                documents.append(segment)
-                vectors.append(list(vector))
-                metadatas.append(record)
-            summaries.extend(summaries_of(item, parent_id, ids[first:]))
-        with self._chroma.turn(changes_vectors=True):
-            for start in range(0, len(ids), _LOAD_BATCH):
-                end = start + _LOAD_BATCH
-                self._chroma.memories.add(
-                    ids=ids[start:end],
-                    embeddings=vectors[start:end],
-                    documents=documents[start:end],
-                    metadatas=metadatas[start:end],
-                )
-            self._chroma.summaries.add_embedded(summaries)
-        return len(ids)
 
     def update_metadata(
         self, memory_id: str, fields: dict[str, str | int | float]
