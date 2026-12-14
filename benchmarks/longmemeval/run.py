@@ -25,7 +25,6 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
-from itertools import combinations
 from pathlib import Path
 from typing import Any
 
@@ -44,7 +43,7 @@ from sentence_transformers import SentenceTransformer  # noqa: E402
 from myelin.config import MyelinSettings  # noqa: E402
 from myelin.models import MemoryMetadata  # noqa: E402
 from myelin.recall.reranker import Neocortex  # noqa: E402
-from myelin.store.consolidation import extract_entities  # noqa: E402
+from myelin.store.consolidation import replay  # noqa: E402
 from myelin.store.hippocampus import Hippocampus  # noqa: E402
 from myelin.store.neocortex import SemanticNetwork  # noqa: E402
 
@@ -81,42 +80,7 @@ def _parse_question_date(date_str: str) -> datetime | None:
         return None
 
 
-def _build_semantic_network(
-    session_texts: list[str],
-    cfg: MyelinSettings,
-) -> SemanticNetwork:
-    """Build a SemanticNetwork from entity co-occurrence across sessions."""
-    neo_path = Path(tempfile.mktemp(suffix=".db"))
-    neo = SemanticNetwork(db_path=neo_path, cfg=cfg)
-    for text in session_texts:
-        entities = extract_entities(text)
-        for e in entities:
-            neo.add_entity(e, entity_type="auto")
-        for a, b in combinations(entities, 2):
-            neo.add_relationship(a, b, predicate="co_occurs", weight=1.0)
-    return neo
-
-
 Instance = dict[str, Any]
-
-
-def _new_store(
-    instance: Instance,
-    cfg: MyelinSettings,
-    embedder: SentenceTransformer | None,
-    client: Any | None,
-    reranker: Neocortex | None,
-) -> Hippocampus:
-    """An empty store for one instance, with the entity network of its sessions."""
-    texts = [flatten_session(session) for session in instance["haystack_sessions"]]
-    return Hippocampus(
-        cfg=cfg,
-        embedder=embedder,
-        ephemeral=True,
-        client=client,
-        reranker=reranker,
-        semantic_network=_build_semantic_network(texts, cfg),
-    )
 
 
 def store_sessions(hc: Hippocampus, instance: Instance) -> None:
@@ -132,6 +96,17 @@ def store_sessions(hc: Hippocampus, instance: Instance) -> None:
             tags=[dates[i]] if i < len(dates) else [],
         )
         hc.store(flatten_session(session), metadata)
+
+
+def fill(hc: Hippocampus, network: SemanticNetwork, instance: Instance) -> None:
+    """Bring a store to the state a user's is in when the question is asked.
+
+    Every session stored, then the consolidation step the server runs at its
+    start and after every 50 stores, which builds the entity graph from the
+    stored chunks.
+    """
+    store_sessions(hc, instance)
+    replay(hc.get_all_content(), network)
 
 
 def _session_id(scope: str | None) -> str:
@@ -185,13 +160,23 @@ def run_instance(
     go through ``store()`` either way.
     """
     cfg = MyelinSettings(data_dir=data_dir)
-    hc = _new_store(instance, cfg, embedder, client, reranker)
-    try:
-        store_sessions(hc, instance)
-        return _answer(hc, instance, n_results)
-    finally:
-        # Or the next instance's store is slower: see ChromaStore.close.
-        hc.close()
+    with tempfile.TemporaryDirectory(prefix="myelin_lme_") as scratch:
+        network = SemanticNetwork(db_path=Path(scratch) / "network.db", cfg=cfg)
+        hc = Hippocampus(
+            cfg=cfg,
+            embedder=embedder,
+            ephemeral=True,
+            client=client,
+            reranker=reranker,
+            semantic_network=network,
+        )
+        try:
+            fill(hc, network, instance)
+            return _answer(hc, instance, n_results)
+        finally:
+            # Or the next instance's store is slower: see ChromaStore.close.
+            hc.close()
+            network.close()
 
 
 RunOne = Callable[[Instance], dict[str, Any]]

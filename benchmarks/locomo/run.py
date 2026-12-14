@@ -21,7 +21,6 @@ import os
 import sys
 import tempfile
 import time
-from itertools import combinations
 from pathlib import Path
 from typing import Any
 
@@ -39,7 +38,7 @@ from sentence_transformers import SentenceTransformer  # noqa: E402
 from myelin.config import MyelinSettings  # noqa: E402
 from myelin.models import MemoryMetadata  # noqa: E402
 from myelin.recall.reranker import Neocortex  # noqa: E402
-from myelin.store.consolidation import extract_entities  # noqa: E402
+from myelin.store.consolidation import replay  # noqa: E402
 from myelin.store.hippocampus import Hippocampus  # noqa: E402
 from myelin.store.neocortex import SemanticNetwork  # noqa: E402
 
@@ -110,25 +109,57 @@ def evidence_to_session_ids(evidence: list[str]) -> set[str]:
     return sessions
 
 
-def _build_semantic_network(
-    session_texts: list[str],
-    cfg: MyelinSettings,
-) -> SemanticNetwork:
-    """Build a SemanticNetwork from entity co-occurrence across sessions."""
-    neo_path = Path(tempfile.mktemp(suffix=".db"))
-    neo = SemanticNetwork(db_path=neo_path, cfg=cfg)
-    for text in session_texts:
-        entities = extract_entities(text)
-        for e in entities:
-            neo.add_entity(e, entity_type="auto")
-        for a, b in combinations(entities, 2):
-            neo.add_relationship(a, b, predicate="co_occurs", weight=1.0)
-    return neo
+def fill(
+    hc: Hippocampus, network: SemanticNetwork, sessions: list[dict[str, Any]]
+) -> None:
+    """Bring a store to the state a user's is in when the questions are asked.
+
+    Every session stored with its date, then the consolidation step the server
+    runs at its start and after every 50 stores, which builds the entity graph
+    from the stored chunks.
+    """
+    for sess in sessions:
+        metadata = MemoryMetadata(
+            scope=f"session_{sess['session_num']}",
+            tags=[sess["date"]] if sess["date"] else [],
+        )
+        hc.store(flatten_session(sess), metadata)
+    replay(hc.get_all_content(), network)
 
 
 # ------------------------------------------------------------------
 # Instance runner
 # ------------------------------------------------------------------
+
+
+def _ask(hc: Hippocampus, qa: dict[str, Any], n_results: int) -> dict[str, Any]:
+    """Recall for one question: the text found and its sessions, best first."""
+    recall_results = hc.recall(qa["question"], n_results=n_results)
+    if recall_results:
+        hypothesis = "\n---\n".join(r.memory.content for r in recall_results)
+    else:
+        hypothesis = ""
+
+    # Extract ranked session IDs from results
+    ranked: list[dict[str, Any]] = []
+    for r in recall_results:
+        scope = r.memory.metadata.scope or ""
+        sid = scope.removeprefix("session_") if scope.startswith("session_") else scope
+        ranked.append(
+            {
+                "session_id": f"session_{sid}" if sid else "",
+                "score": round(r.score, 4),
+            }
+        )
+    return {
+        "question": qa["question"],
+        "answer": qa.get("answer", qa.get("adversarial_answer", "")),
+        "category": qa["category"],
+        "evidence": qa.get("evidence", []),
+        "retrieved_ids": [r["session_id"] for r in ranked],
+        "ranked": ranked,
+        "hypothesis": hypothesis,
+    }
 
 
 def run_conversation(
@@ -141,95 +172,37 @@ def run_conversation(
 
     For each conversation:
     1. Store all sessions in a fresh ephemeral Hippocampus
-    2. Build a SemanticNetwork from entity co-occurrence
+    2. Build the entity graph with the server's consolidation step
     3. For each QA pair, recall and record results
 
     Returns a list of result dicts, one per QA pair.
     """
     sample_id = sample.get("sample_id", "unknown")
-    conversation = sample["conversation"]
-    qa_pairs = sample["qa"]
+    sessions = load_conversation_sessions(sample["conversation"])
 
-    sessions = load_conversation_sessions(conversation)
-
-    # Flatten all session texts for storage
-    all_texts: list[str] = []
-    for sess in sessions:
-        all_texts.append(flatten_session(sess))
-
-    # Build config and semantic network
-    cfg = MyelinSettings(data_dir=Path(tempfile.mkdtemp(prefix="myelin_locomo_")))
-    neo = _build_semantic_network(all_texts, cfg)
-
-    # Create ephemeral Hippocampus
-    hc = Hippocampus(
-        cfg=cfg,
-        embedder=embedder,
-        ephemeral=True,
-        reranker=reranker,
-        semantic_network=neo,
-    )
-
-    # Store each session
-    for sess, text in zip(sessions, all_texts):
-        metadata = MemoryMetadata(
-            scope=f"session_{sess['session_num']}",
-            tags=[sess["date"]] if sess["date"] else [],
+    with tempfile.TemporaryDirectory(prefix="myelin_locomo_") as scratch:
+        cfg = MyelinSettings(data_dir=Path(scratch) / "data")
+        network = SemanticNetwork(db_path=Path(scratch) / "network.db", cfg=cfg)
+        hc = Hippocampus(
+            cfg=cfg,
+            embedder=embedder,
+            ephemeral=True,
+            reranker=reranker,
+            semantic_network=network,
         )
-        hc.store(text, metadata)
-
-    n_stored = hc.count()
-
-    # Run each QA pair
-    results: list[dict[str, Any]] = []
-    for qi, qa in enumerate(qa_pairs):
-        if qi % 25 == 0:
-            print(".", end="", flush=True)
-        question = qa["question"]
-        answer = qa.get("answer", qa.get("adversarial_answer", ""))
-        category = qa["category"]
-        evidence = qa.get("evidence", [])
-
-        # Recall
-        recall_results = hc.recall(question, n_results=n_results)
-
-        # Build hypothesis
-        if recall_results:
-            hypothesis = "\n---\n".join(r.memory.content for r in recall_results)
-        else:
-            hypothesis = ""
-
-        # Extract ranked session IDs from results
-        ranked: list[dict[str, Any]] = []
-        for r in recall_results:
-            scope = r.memory.metadata.scope or ""
-            sid = (
-                scope.removeprefix("session_")
-                if scope.startswith("session_")
-                else scope
-            )
-            ranked.append(
-                {
-                    "session_id": f"session_{sid}" if sid else "",
-                    "score": round(r.score, 4),
-                }
-            )
-
-        results.append(
-            {
-                "sample_id": sample_id,
-                "question": question,
-                "answer": answer,
-                "category": category,
-                "evidence": evidence,
-                "retrieved_ids": [r["session_id"] for r in ranked],
-                "ranked": ranked,
-                "hypothesis": hypothesis,
-                "n_stored": n_stored,
-            }
-        )
-
-    return results
+        try:
+            fill(hc, network, sessions)
+            n_stored = hc.count()
+            results: list[dict[str, Any]] = []
+            for qi, qa in enumerate(sample["qa"]):
+                if qi % 25 == 0:
+                    print(".", end="", flush=True)
+                answer = _ask(hc, qa, n_results)
+                results.append({"sample_id": sample_id, **answer, "n_stored": n_stored})
+            return results
+        finally:
+            hc.close()
+            network.close()
 
 
 # ------------------------------------------------------------------

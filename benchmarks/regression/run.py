@@ -60,6 +60,7 @@ _LOCOMO_CONV_IDS_FULL = ["conv-30", "conv-26"]  # 105 + 199 = 304 QA
 
 _DATA_DIR = Path(__file__).resolve().parent.parent
 _BASELINE_ROOT = _DATA_DIR / "regression" / "baseline"
+_LME_FILE = _DATA_DIR / "longmemeval" / "data" / "longmemeval_s_cleaned.json"
 
 
 def _select_lme_subset(
@@ -173,12 +174,16 @@ def _run_lme(subset: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return []
     from sentence_transformers import SentenceTransformer
 
+    from benchmarks.longmemeval.cache import cached_embedder
     from benchmarks.longmemeval.run import run_instance
     from myelin.config import MyelinSettings
     from myelin.recall.reranker import Neocortex
 
     cfg = MyelinSettings(data_dir=Path(tempfile.mkdtemp()))
-    embedder = SentenceTransformer(cfg.embedding_model)
+    model = SentenceTransformer(cfg.embedding_model)
+    # Vectors computed beforehand, where there are any (CONTRIBUTING.md): the
+    # sessions are stored the same way, only faster.
+    embedder = cached_embedder(str(_LME_FILE), model, cfg.embedding_model) or model
     reranker = Neocortex(model_name=cfg.cross_encoder_model)
 
     results: list[dict[str, Any]] = []
@@ -516,7 +521,7 @@ def _load_subsets(full: bool) -> tuple[list[dict[str, Any]], list[dict[str, Any]
 
     Exits when the data files are not there.
     """
-    lme_path = _DATA_DIR / "longmemeval" / "data" / "longmemeval_s_cleaned.json"
+    lme_path = _LME_FILE
     locomo_path = _DATA_DIR / "locomo" / "data" / "locomo10.json"
 
     if not lme_path.exists() or not locomo_path.exists():
@@ -618,10 +623,10 @@ def _save_baseline(
     baseline_dir.mkdir(parents=True, exist_ok=True)
     for name in ("lme", "locomo", "production"):
         (baseline_dir / f"{name}_results.json").write_text(
-            json.dumps(results[name], indent=2)
+            json.dumps(results[name], indent=2) + "\n"
         )
         (baseline_dir / f"{name}_scores.json").write_text(
-            json.dumps(scores[name], indent=2)
+            json.dumps(scores[name], indent=2) + "\n"
         )
 
 
