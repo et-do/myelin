@@ -112,7 +112,7 @@ MEMORIES = [
         agent_id="copilot",
     ),
     dict(
-        content="LongMemEval benchmark: Myelin achieves 98.2% Recall@5 on the 500-question split using only local 22M-parameter models — beats MemPalace (96.6%) which uses GPT-4o.",
+        content="LongMemEval benchmark: Myelin reaches 99.4% retrieval Recall@5 on the 500 questions of LongMemEval_S with two local 22M-parameter models and no LLM calls; MemPalace publishes 96.6% for its raw mode.",
         project="myelin",
         scope="benchmarks",
         memory_type="semantic",
