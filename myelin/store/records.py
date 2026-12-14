@@ -8,29 +8,12 @@ A summary of the whole memory hangs on its parent id.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 from ..models import Memory, MemoryMetadata
 from ..recall.time_cells import memory_day
 from .entorhinal import assign_region, extract_keywords, extract_speakers
-
-
-@dataclass(frozen=True)
-class EmbeddedMemory:
-    """A memory whose chunks, summary and vectors were worked out beforehand.
-
-    For loading many memories at once when the embedding has been done
-    elsewhere, as the benchmarks do with vectors they keep in a cache.
-    """
-
-    segments: Sequence[str]
-    embeddings: Sequence[Sequence[float]]
-    metadata: MemoryMetadata
-    summary: str = ""
-    summary_embedding: Sequence[float] | None = None
 
 
 def memory_of(record_id: str, content: str, chroma_meta: dict[str, Any]) -> Memory:

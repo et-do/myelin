@@ -150,8 +150,13 @@ release-please builds the changelog from squash-commit **titles** only.
   store: nothing in `store/` imports the pipeline at module level.
 - Nothing outside `myelin/store/` reaches into the store's collections or
   other private attributes (ruff's `SLF001`; tests are exempt, but only the
-  store's own tests use that). Bulk loads go through `load_embedded`, raw
-  reads through `dump`, metadata changes through `update_metadata`.
+  store's own tests use that). Raw reads go through `dump`, metadata changes
+  through `update_metadata`.
+- A benchmark stores with `store()` and recalls with `recall()`, so that it
+  measures the store a user has. It gets faster by putting a cache in front of
+  the embedding model (`benchmarks/longmemeval/cache.py`), never by loading
+  the store another way: a loader of its own measured a store that `store()`
+  does not make, for months.
 
 ## The `myelin` MCP server in this repository
 

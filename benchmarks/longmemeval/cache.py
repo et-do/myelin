@@ -1,17 +1,21 @@
-"""Pre-compute embeddings for LongMemEval benchmark data.
+"""The vectors of the texts a LongMemEval run embeds, kept between runs.
 
-Embeds all unique sessions once and saves to disk.  Subsequent
-benchmark runs load cached embeddings instead of re-encoding,
-cutting run time from hours to under an hour.
+A run stores every session with the real ``store()`` and recalls with the real
+pipeline.  Most of its time goes into the embedding model, on texts that are
+the same in every run.  ``CachedEmbedder`` stands in front of the model: it
+answers from vectors computed beforehand and hands the model a text it does
+not hold.  A run from the cache therefore stores what a run without it
+stores; a cache can be incomplete, which costs time, but it cannot be wrong.
 
 Usage:
     uv run python -m benchmarks.longmemeval.cache \
         benchmarks/longmemeval/data/longmemeval_s_cleaned.json
 
 Output:
-    benchmarks/longmemeval/cache/<stem>_embeddings.npy   (N_chunks, 384)
-    benchmarks/longmemeval/cache/<stem>_gists.npy        (N_sessions, 384)
-    benchmarks/longmemeval/cache/<stem>_index.json       session -> chunk range
+    benchmarks/longmemeval/cache/<stem>_vectors.npy   (N_texts, 384)
+    benchmarks/longmemeval/cache/<stem>_keys.npy      (N_texts, 16): the digest
+                                                      of each text, same order
+    benchmarks/longmemeval/cache/<stem>_meta.json     the model they come from
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ import json
 import os
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +44,11 @@ from sentence_transformers import SentenceTransformer  # noqa: E402
 from myelin.config import MyelinSettings  # noqa: E402
 from myelin.store.chunking import chunk  # noqa: E402
 from myelin.store.perirhinal import summarise  # noqa: E402
+from myelin.store.redaction import redact  # noqa: E402
+
+Session = list[dict[str, str]]
+
+_KEY_BYTES = 16
 
 
 def flatten_session(session: list[dict[str, str]]) -> str:
@@ -46,32 +56,96 @@ def flatten_session(session: list[dict[str, str]]) -> str:
     return "\n".join(f"{turn['role']}: {turn['content']}" for turn in session)
 
 
-Session = list[dict[str, str]]
-
-# Sessions kept in the cache as text, to tell later whether the code still
-# cuts and summarises them the way it did when their vectors were computed.
-_PROBE_SESSIONS = 20
+def _key(text: str) -> bytes:
+    return hashlib.blake2b(text.encode(), digest_size=_KEY_BYTES).digest()
 
 
-def probe_digest(texts: list[str], cfg: MyelinSettings) -> str:
-    """A digest of the chunks and the summary the current code makes of *texts*.
+class CachedEmbedder:
+    """Stands in for the embedding model: a known text's vector is looked up.
 
-    The cached vectors belong to the chunks and summaries of the day the
-    cache was built.  When chunking or summarising changes, this digest
-    changes with it, and the cache no longer describes what the code stores.
+    ``hits`` and ``misses`` count the texts answered from the cache and the
+    texts handed to the model.
     """
-    made = [
-        [
-            chunk(
-                text,
-                max_chars=cfg.chunk_max_chars,
-                overlap_chars=cfg.chunk_overlap_chars,
-            ),
-            summarise(text) or "",
-        ]
-        for text in texts
-    ]
-    return hashlib.sha256(json.dumps(made).encode()).hexdigest()
+
+    def __init__(
+        self, model: Any, keys: np.ndarray[Any, Any], vectors: np.ndarray[Any, Any]
+    ) -> None:
+        self._model = model
+        self._vectors = vectors
+        self._rows = {key.tobytes(): row for row, key in enumerate(keys)}
+        self.hits = 0
+        self.misses = 0
+
+    def encode(self, sentences: str | Sequence[str], **kwargs: Any) -> Any:
+        """What the model's ``encode`` returns for the same argument."""
+        single = isinstance(sentences, str)
+        texts = [sentences] if single else list(sentences)
+        rows = [self._rows.get(_key(text)) for text in texts]
+        known = [i for i, row in enumerate(rows) if row is not None]
+        unknown = [i for i, row in enumerate(rows) if row is None]
+        vectors = np.empty((len(texts), self._vectors.shape[1]), dtype=np.float32)
+        vectors[known] = self._vectors[[rows[i] for i in known]]
+        if unknown:
+            vectors[unknown] = self._model.encode([texts[i] for i in unknown], **kwargs)
+        self.hits += len(known)
+        self.misses += len(unknown)
+        return vectors[0] if single else vectors
+
+
+def _paths(data_file: str) -> tuple[Path, Path, Path]:
+    """Where the cache of *data_file* is: its vectors, their keys, the note."""
+    data_path = Path(data_file)
+    cache_dir = data_path.parent.parent / "cache"
+    stem = data_path.stem
+    return (
+        cache_dir / f"{stem}_vectors.npy",
+        cache_dir / f"{stem}_keys.npy",
+        cache_dir / f"{stem}_meta.json",
+    )
+
+
+def cached_embedder(
+    data_file: str, model: Any, model_name: str
+) -> CachedEmbedder | None:
+    """*model* with the cache of *data_file* in front of it.
+
+    None when there is no cache, or when its vectors are another model's.
+    """
+    vectors_path, keys_path, meta_path = _paths(data_file)
+    if not meta_path.exists():
+        return None
+    meta = json.loads(meta_path.read_text())
+    if meta.get("model") != model_name:
+        print(
+            f"WARNING: the embedding cache holds vectors of {meta.get('model')}, "
+            f"not of {model_name}; build it again with cache.py."
+        )
+        return None
+    keys = np.load(keys_path)
+    print(f"Embedding cache: {len(keys)} texts from {meta_path.parent}/")
+    return CachedEmbedder(model, keys, np.load(vectors_path))
+
+
+def texts_of(session_text: str, cfg: MyelinSettings) -> list[str]:
+    """Every text ``store()`` hands the embedding model for one session.
+
+    The session as it is stored (credentials blanked out), which the duplicate
+    check embeds whole, and its summary; for a session of several chunks also
+    each chunk and each chunk's summary.  A text that is missing here is
+    embedded during the run, which is slower and nothing else; a test stores
+    sessions from a cache built with this and fails if the model is asked.
+    """
+    content = session_text
+    if cfg.secret_scan != "off":
+        content, _ = redact(content)
+    segments = chunk(
+        content, max_chars=cfg.chunk_max_chars, overlap_chars=cfg.chunk_overlap_chars
+    )
+    texts = [content, summarise(content)]
+    if len(segments) > 1:
+        texts += segments
+        texts += [summarise(segment) for segment in segments]
+    return [text for text in texts if text and text.strip()]
 
 
 def _unique_sessions(data: list[dict[str, Any]]) -> dict[str, Session]:
@@ -84,137 +158,65 @@ def _unique_sessions(data: list[dict[str, Any]]) -> dict[str, Session]:
     return unique_sessions
 
 
-def _chunk_sessions(
-    unique_sessions: dict[str, Session], cfg: MyelinSettings
-) -> tuple[list[str], list[str], dict[str, dict[str, object]]]:
-    """Flatten and chunk every session.
-
-    Returns all chunks, one gist text per session, and for each session id
-    where its chunks and its gist are in those two lists.
-    """
-    all_chunks: list[str] = []
-    all_gist_texts: list[str] = []
-    index: dict[str, dict[str, object]] = {}
-
-    n_sess = len(unique_sessions)
-    t_chunk = time.time()
-    for i, (sid, sess) in enumerate(unique_sessions.items()):
-        text = flatten_session(sess)
-        segments = chunk(
-            text,
-            max_chars=cfg.chunk_max_chars,
-            overlap_chars=cfg.chunk_overlap_chars,
-        )
-        start = len(all_chunks)
-        all_chunks.extend(segments)
-        gist = summarise(text) or ""
-        all_gist_texts.append(gist)
-        index[sid] = {
-            "chunk_range": [start, len(all_chunks)],
-            "gist_idx": len(all_gist_texts) - 1,
-        }
-        if (i + 1) % 1000 == 0 or i + 1 == n_sess:
-            elapsed = time.time() - t_chunk
-            rate = (i + 1) / elapsed
-            eta = (n_sess - i - 1) / rate if rate > 0 else 0
+def collect_texts(data: list[dict[str, Any]], cfg: MyelinSettings) -> dict[bytes, str]:
+    """Each text a run over *data* embeds, once, by its key."""
+    texts: dict[bytes, str] = {}
+    sessions = _unique_sessions(data)
+    print(f"Unique sessions: {len(sessions)}")
+    t0 = time.time()
+    for i, session in enumerate(sessions.values()):
+        for text in texts_of(flatten_session(session), cfg):
+            texts.setdefault(_key(text), text)
+        if (i + 1) % 1000 == 0 or i + 1 == len(sessions):
+            elapsed = time.time() - t0
+            eta = elapsed / (i + 1) * (len(sessions) - i - 1)
             print(
-                f"  Chunked {i + 1}/{n_sess} ({len(all_chunks)} chunks) "
+                f"  Read {i + 1}/{len(sessions)} sessions ({len(texts)} texts) "
                 f"— {elapsed:.0f}s, ETA {eta:.0f}s",
                 flush=True,
             )
-    return all_chunks, all_gist_texts, index
+    # The question is embedded once, when it is recalled.
+    for inst in data:
+        if inst.get("question"):
+            texts.setdefault(_key(inst["question"]), inst["question"])
+    return texts
 
 
-def _encode(
-    model: Any, all_chunks: list[str], all_gist_texts: list[str]
-) -> tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]]:
-    """Batch-encode the chunks and the gists; a session without a gist gets zeros."""
-    t0 = time.time()
-    print("Encoding chunks...")
-    chunk_embeddings = model.encode(all_chunks, show_progress_bar=True, batch_size=256)
-    t_chunks = time.time() - t0
-    print(f"  {len(all_chunks)} chunks in {t_chunks:.1f}s")
-
-    # Filter to non-empty gists for encoding, map back
-    non_empty = [(i, g) for i, g in enumerate(all_gist_texts) if g]
-    gist_embeddings = np.zeros(
-        (len(all_gist_texts), chunk_embeddings.shape[1]), dtype=np.float32
+def save(
+    data_file: str, model_name: str, keys: list[bytes], vectors: np.ndarray[Any, Any]
+) -> Path:
+    """Write the cache of *data_file*; returns the path of its note."""
+    vectors_path, keys_path, meta_path = _paths(data_file)
+    vectors_path.parent.mkdir(exist_ok=True)
+    np.save(vectors_path, np.asarray(vectors, dtype=np.float32))
+    np.save(
+        keys_path, np.frombuffer(b"".join(keys), dtype=np.uint8).reshape(-1, _KEY_BYTES)
     )
-    if non_empty:
-        t0 = time.time()
-        print("Encoding gists...")
-        idxs, texts = zip(*non_empty)
-        gist_emb = model.encode(list(texts), show_progress_bar=True, batch_size=256)
-        for i, emb in zip(idxs, gist_emb):
-            gist_embeddings[i] = emb
-        t_gists = time.time() - t0
-        print(f"  {len(non_empty)} gists in {t_gists:.1f}s")
-    return chunk_embeddings, gist_embeddings
+    # Last, so a build that was interrupted leaves no cache behind.
+    meta_path.write_text(json.dumps({"model": model_name, "texts": len(keys)}))
+    megabytes = vectors_path.stat().st_size / 1024 / 1024
+    print(
+        f"\nCache saved to {vectors_path.parent}/: "
+        f"{len(keys)} texts, {megabytes:.1f} MB of vectors"
+    )
+    return meta_path
 
 
 def build_cache(data_file: str) -> Path:
-    """Build an embedding cache for all unique sessions in *data_file*.
+    """Embed every text a run over *data_file* embeds and keep the vectors.
 
-    Returns the path to the generated index JSON file.
+    Returns the path of the cache's note.
     """
-    data_path = Path(data_file)
-    data = json.loads(data_path.read_text())
+    data = json.loads(Path(data_file).read_text())
     cfg = MyelinSettings()
-
-    unique_sessions = _unique_sessions(data)
-    print(f"Unique sessions: {len(unique_sessions)}")
-
-    all_chunks, all_gist_texts, index = _chunk_sessions(unique_sessions, cfg)
-    print(f"Total chunks: {len(all_chunks)}")
-    print(f"Gists generated: {len(all_gist_texts)}")
+    texts = collect_texts(data, cfg)
 
     model = SentenceTransformer(cfg.embedding_model)
-    chunk_embeddings, gist_embeddings = _encode(model, all_chunks, all_gist_texts)
-
-    # ------------------------------------------------------------------
-    # 4. Save cache files
-    # ------------------------------------------------------------------
-    cache_dir = data_path.parent.parent / "cache"
-    cache_dir.mkdir(exist_ok=True)
-    stem = data_path.stem
-
-    emb_path = cache_dir / f"{stem}_embeddings.npy"
-    gist_path = cache_dir / f"{stem}_gists.npy"
-    index_path = cache_dir / f"{stem}_index.json"
-
-    probe = [
-        flatten_session(sess)
-        for sess in list(unique_sessions.values())[:_PROBE_SESSIONS]
-    ]
-    np.save(emb_path, chunk_embeddings)
-    np.save(gist_path, gist_embeddings)
-    index_path.write_text(
-        json.dumps(
-            {
-                "model": cfg.embedding_model,
-                "chunk_max_chars": cfg.chunk_max_chars,
-                "chunk_overlap_chars": cfg.chunk_overlap_chars,
-                "total_chunks": len(all_chunks),
-                "total_sessions": len(unique_sessions),
-                "sessions": index,
-                # The summary of each session, at the session's gist_idx: a
-                # run reads it here and does not write it again.
-                "gists": all_gist_texts,
-                "probe": {"texts": probe, "digest": probe_digest(probe, cfg)},
-            },
-            indent=2,
-        )
-    )
-
-    emb_mb = emb_path.stat().st_size / 1024 / 1024
-    gist_mb = gist_path.stat().st_size / 1024 / 1024
-    print(
-        f"\nCache saved to {cache_dir}/\n"
-        f"  {emb_path.name}: {emb_mb:.1f} MB\n"
-        f"  {gist_path.name}: {gist_mb:.1f} MB\n"
-        f"  {index_path.name}"
-    )
-    return index_path
+    t0 = time.time()
+    print(f"Encoding {len(texts)} texts...")
+    vectors = model.encode(list(texts.values()), show_progress_bar=True, batch_size=256)
+    print(f"  {len(texts)} texts in {time.time() - t0:.1f}s")
+    return save(data_file, cfg.embedding_model, list(texts), vectors)
 
 
 if __name__ == "__main__":

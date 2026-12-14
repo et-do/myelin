@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from datetime import UTC
 
+import chromadb
+
 from myelin.config import MyelinSettings
 from myelin.models import MemoryMetadata
 from myelin.store.hippocampus import Hippocampus
+from tests.store.peer_process import WordHashEmbedder
 
 
 class TestStore:
@@ -429,6 +432,29 @@ class TestConstruction:
         memory = hc.store("PostgreSQL schema design with foreign key constraints")
         assert memory is not None
         assert hc.count() == 1
+
+
+class TestClosingAStoreInMemory:
+    """ChromaDB keeps every in-memory collection of a process until it is
+    deleted, and each one makes the next store slower."""
+
+    def test_its_collections_are_gone(self) -> None:
+        client = chromadb.EphemeralClient()
+        before = {collection.name for collection in client.list_collections()}
+        store = Hippocampus(ephemeral=True, client=client, embedder=WordHashEmbedder())
+        store.store("The office coffee machine is descaled on the first Friday")
+        own = {collection.name for collection in client.list_collections()} - before
+        assert len(own) == 2  # the memories and their summaries
+
+        store.close()
+
+        assert {collection.name for collection in client.list_collections()} == before
+
+    def test_closing_twice_is_fine(self) -> None:
+        store = Hippocampus(ephemeral=True, embedder=WordHashEmbedder())
+
+        store.close()
+        store.close()
 
 
 class TestWarmUp:
