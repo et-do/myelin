@@ -351,7 +351,7 @@ uv run python -m benchmarks.longmemeval.score \
 
 Use `longmemeval_s_cleaned.json`, the set the README reports: every question comes with about 50 sessions to search. `longmemeval_oracle.json` holds only the sessions that contain the answer, so a retrieval score on it says nothing.
 
-The 500 questions take about four and a half hours with the embedding cache and about eleven without. Build the cache once (about four hours):
+The 500 questions take about five hours with the embedding cache and about eleven without. Build the cache once (about four hours):
 
 ```bash
 uv run python -m benchmarks.longmemeval.cache benchmarks/longmemeval/data/longmemeval_s_cleaned.json
