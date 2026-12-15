@@ -13,6 +13,7 @@ uv run ruff check . && uv run ruff format --diff .    # whole repo, as CI does
 uv run mypy myelin
 uv run pytest <files> -n auto --benchmark-skip        # the files a change touches
 uv run pytest -n auto --benchmark-skip                # full suite, ~2 min
+uv run pytest tests/upgrade -m upgrade -n 0           # releases from PyPI, ~40 s
 uv run python -m benchmarks.production.run            # real-usage scenario, ~3 min
 uv run python -m benchmarks.regression.run            # full recall gate, ~45 min
 ```
@@ -34,6 +35,10 @@ uv run python -m benchmarks.regression.run            # full recall gate, ~45 mi
 - `tests/ui/test_graph.py::test_graph_html_served` is flaky under load
   (connection refused). Re-run it alone before treating it as a failure.
 - Every bug fix lands with a regression test that fails before the fix.
+- `tests/upgrade` lets the newest release and 0.5.0 write a data directory
+  and opens it with the checkout. It needs PyPI, so the plain suite leaves it
+  out and CI runs it as a job of its own. Run it locally after a change to
+  what is stored, to the migrations or to how a directory is opened.
 
 ## Git and PRs
 

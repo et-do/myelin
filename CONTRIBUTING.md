@@ -195,6 +195,7 @@ For GitHub Copilot in VS Code, create `.vscode/mcp.json` with the same command a
 | **Lint & format** | PR + push to main | yes | `ruff` lint + format, lockfile freshness. All other jobs wait for this. |
 | **Type check** | PR + push to main | yes | `mypy --strict` across the full package. |
 | **Unit & integration tests** | PR + push to main | yes | `pytest` with coverage report. |
+| **Upgrade from a release** | PR + push to main | no | The newest release and 0.5.0, fetched from PyPI, each store memories in a fresh directory; the checkout then opens it: migration, recall, namespaces, pins, backup. |
 | **Data directory on Windows** | PR + push to main | no | The lock, backup, shared-directory, reindex and damaged-index tests on Windows, where taking turns on a data directory uses a different system call. The rest of the suite runs on Linux only. |
 | **Build distribution** | PR + push to main | yes | Builds wheel + sdist; uploads as artifact. |
 | **Dependency vulnerability audit** | PR only | no | OSV database scan of new dependencies. |
@@ -221,7 +222,11 @@ uv lock --check
 uv run pytest -q --tb=short --cov=myelin
 
 # Skip slow MCP integration tests (spawns a real server subprocess) during local dev
-uv run pytest -q --tb=short --cov=myelin -m "not integration"
+uv run pytest -q --tb=short --cov=myelin -m "not integration and not upgrade"
+
+# A data directory written by a release, opened with your checkout (needs PyPI;
+# left out of the plain run)
+uv run pytest tests/upgrade -m upgrade -n 0
 
 # Run integration tests explicitly
 uv run pytest -m integration -v
