@@ -80,10 +80,13 @@ select = ["E", "F", "I", "N", "UP", "RUF", "SLF001", "C901", "PLR0915"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-n auto --benchmark-skip"
+# The upgrade tests fetch releases from PyPI and run them: they have a CI job of
+# their own, and locally `uv run pytest tests/upgrade -m upgrade -n 0`.
+addopts = "-n auto --benchmark-skip -m 'not upgrade'"
 markers = [
     "integration: marks tests as slow MCP integration tests (skip with -m 'not integration')",
     "slow: marks tests as slow (skip with -m 'not slow')",
+    "upgrade: opens a data directory written by a release from PyPI (needs the network)",
 ]
 
 [tool.mypy]
