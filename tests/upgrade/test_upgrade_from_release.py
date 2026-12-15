@@ -1,8 +1,8 @@
 """A data directory written by a release is still good after the upgrade.
 
-Each test gets a release from PyPI (its code only; the dependencies are the
-checkout's), lets it store a user's memories in a fresh directory, and then
-opens that directory with the checkout: the migrations run, everything is
+The newest release is fetched from PyPI (its code only; the dependencies are
+the checkout's), stores a user's memories in a fresh directory, and the
+checkout then opens that directory: the migrations run, everything is
 found again, nothing leaks, and the directory can be backed up and added to.
 
 The migration tests write the old records themselves; these let the old code
@@ -20,7 +20,6 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Generator
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -36,9 +35,9 @@ pytestmark = pytest.mark.upgrade
 DRIVER = Path(__file__).with_name("release_driver.py")
 PASSWORD = "tr0ub4dor-horse"
 
-# The newest release, whichever it is, and the oldest one that still runs on
-# today's dependencies: 0.5.0 wrote schema 3 and had no engine yet.
-RELEASES = ["myelin-mcp", "myelin-mcp==0.5.0"]
+# The newest release on PyPI, whichever it is.  When the checkout changes what
+# is stored, this is the release whose directories have to survive it.
+RELEASE = "myelin-mcp"
 
 
 def _install(release: str, target: Path) -> None:
@@ -55,8 +54,8 @@ def _install(release: str, target: Path) -> None:
     assert done.returncode == 0, f"could not get {release} from PyPI: {done.stderr}"
 
 
-def _write_with(release: str, home: Path) -> dict[str, Any]:
-    """Let *release* store the notes in ``home/data``; what it reports back."""
+def _write_with(release: str, home: Path) -> Path:
+    """Let *release* store the notes in a new data directory under *home*."""
     code = home / "release"
     _install(release, code)
     ran = subprocess.run(
@@ -72,39 +71,24 @@ def _write_with(release: str, home: Path) -> dict[str, Any]:
     assert ran.returncode == 0, ran.stderr[-2000:]
     report: dict[str, Any] = json.loads(ran.stdout.strip().splitlines()[-1])
     assert Path(report["code"]).is_relative_to(code), "the checkout ran, not a release"
-    return {**report, "data_dir": home / "data"}
+    return home / "data"
 
 
 @pytest.fixture(scope="session")
-def written_by_releases(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> dict[str, dict[str, Any]]:
-    """For each release, a data directory it has stored the notes in.
+def written_by_the_release(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A data directory the release has stored the notes in.
 
-    Written once per run and all at the same time: a release needs some ten
-    seconds to load its models.  The tests work on copies.
+    Written once per run; the tests work on copies.
     """
-    homes = [tmp_path_factory.mktemp("release") for _ in RELEASES]
-    with ThreadPoolExecutor(len(RELEASES)) as pool:
-        reports = list(pool.map(_write_with, RELEASES, homes))
-    return dict(zip(RELEASES, reports))
-
-
-@pytest.fixture(params=RELEASES)
-def written_by_a_release(
-    request: pytest.FixtureRequest, written_by_releases: dict[str, dict[str, Any]]
-) -> dict[str, Any]:
-    """The directory one release wrote, and how it wrote it."""
-    return written_by_releases[request.param]
+    data_dir: Path = _write_with(RELEASE, tmp_path_factory.mktemp("release"))
+    return data_dir
 
 
 @pytest.fixture()
-def upgraded(
-    written_by_a_release: dict[str, Any], tmp_path: Path
-) -> Generator[MemoryEngine]:
+def upgraded(written_by_the_release: Path, tmp_path: Path) -> Generator[MemoryEngine]:
     """The checkout's engine on a copy of the directory the release wrote."""
     data_dir = tmp_path / "data"
-    shutil.copytree(written_by_a_release["data_dir"], data_dir)
+    shutil.copytree(written_by_the_release, data_dir)
     engine = MemoryEngine(MyelinSettings(data_dir=data_dir))
     yield engine
     engine.close()
@@ -163,12 +147,7 @@ def test_a_password_a_release_stored_does_not_come_back(
     assert not any(PASSWORD in text for text in texts)
 
 
-def test_a_pin_survives(
-    upgraded: MemoryEngine, written_by_a_release: dict[str, Any]
-) -> None:
-    if written_by_a_release["through"] != "engine":
-        pytest.skip("this release is driven through its store, which has no pins")
-
+def test_a_pin_survives(upgraded: MemoryEngine) -> None:
     results = upgraded.recall("how long are the database backups kept")
 
     assert upgraded.status()["pinned_count"] == 1

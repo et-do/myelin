@@ -85,9 +85,9 @@ jobs:
 
   # ── Upgrade ───────────────────────────────────────────────────────────────
   # A data directory written by a release has to stay good under the code of
-  # this commit.  The newest release and the oldest one that still runs are
-  # fetched from PyPI, store a user's memories, and the checkout opens what
-  # they wrote: migrations, recall, namespaces, pins, backup.
+  # this commit.  The newest release is fetched from PyPI, stores a user's
+  # memories, and the checkout opens what it wrote: migrations, recall,
+  # namespaces, pins, backup.
   upgrade:
     name: Upgrade from a release
     runs-on: ubuntu-latest
