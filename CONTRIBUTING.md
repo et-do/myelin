@@ -190,6 +190,8 @@ For GitHub Copilot in VS Code, create `.vscode/mcp.json` with the same command a
 
 ### CI jobs
 
+The jobs that run on every commit are in `ci.yml`, the recall gate is `regression.yml` (called by `release-gate.yml` on the Release PR), and the two Monday jobs are in `weekly.yml`. They share one set-up step, `.github/actions/setup`: uv, the locked dependencies and, where a job loads them, the two models from the cache.
+
 | Job | Runs on | Blocks merge? | Purpose |
 |-----|---------|---------------|---------|
 | **Lint & format** | PR + push to main | yes | `ruff` lint + format, lockfile freshness. All other jobs wait for this. |
@@ -203,7 +205,7 @@ For GitHub Copilot in VS Code, create `.vscode/mcp.json` with the same command a
 | **Tests against newest allowed deps** | Weekly (Monday 05:00 UTC) + manual | no | Installs the newest versions `pyproject.toml` allows instead of `uv.lock`, then runs `myelin status` and `pytest`. This is what a fresh `uv tool install` gets. |
 | **Regression gate** (smoke) | PRs and pushes to main that touch `myelin/**` or `benchmarks/**` | no | Production scenario + ~12 LME + 1 LoCoMo, split over 3 parallel jobs; fails if recall drops >2pp from baseline. |
 | **Release gate** (full regression) | The Release PR only, on every update | no (it exists on that PR alone, so it cannot be a required check) | Production scenario + ~54 LME + 2 LoCoMo, split over 6 parallel jobs. Dependency updates do not get the smoke gate, so this is also where a lockfile change that hurts recall shows up. |
-| **Latency benchmarks** | Weekly (Monday 06:00 UTC) + manual | no | `pytest-benchmark` micro-timings for store/recall. |
+| **Latency benchmarks** | Weekly (Monday 05:00 UTC) + manual | no | `pytest-benchmark` micro-timings for store/recall. |
 | **Publish** | `v*` tag push (every release) | — | Builds and uploads to PyPI. No gate of its own: the Release gate has already passed. |
 
 ### Dependencies

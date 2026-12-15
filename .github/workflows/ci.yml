@@ -28,10 +28,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v7
-      - name: Install dependencies
-        run: uv sync --extra dev
+      - name: Set up
+        uses: ./.github/actions/setup
       - name: Check lockfile is current
         run: uv lock --check
       - name: Ruff — lint
@@ -47,10 +45,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v7
-      - name: Install dependencies
-        run: uv sync --extra dev
+      - name: Set up
+        uses: ./.github/actions/setup
       - name: mypy
         run: uv run mypy myelin/
 
@@ -62,25 +58,15 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v7
-      - name: Install dependencies
-        run: uv sync --extra dev
-      # The tests load the embedding model and the cross-encoder.  Without
-      # this cache every run downloads both, in several test processes at
-      # once, which is slow and occasionally fails.  Same key as the
-      # regression workflow, so the two share one cache.
-      - name: Cache HuggingFace models
-        id: hf-cache
-        uses: actions/cache@v6
+      - name: Set up
+        id: setup
+        uses: ./.github/actions/setup
         with:
-          path: ~/.cache/huggingface
-          key: hf-models-${{ hashFiles('myelin/config.py') }}
-          restore-keys: hf-models-
+          models: true
       - name: pytest
         env:
           # With the models restored, do not contact the Hub at all.
-          HF_HUB_OFFLINE: ${{ steps.hf-cache.outputs.cache-hit == 'true' && '1' || '0' }}
+          HF_HUB_OFFLINE: ${{ steps.setup.outputs.models-cached == 'true' && '1' || '0' }}
         run: uv run pytest -q --tb=short --cov=myelin --cov-report=term-missing
 
   # ── Upgrade ───────────────────────────────────────────────────────────────
@@ -95,16 +81,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v7
-      - name: Install dependencies
-        run: uv sync --extra dev
-      - name: Cache HuggingFace models
-        uses: actions/cache@v6
+      - name: Set up
+        uses: ./.github/actions/setup
         with:
-          path: ~/.cache/huggingface
-          key: hf-models-${{ hashFiles('myelin/config.py') }}
-          restore-keys: hf-models-
+          models: true
       - name: pytest
         run: uv run pytest tests/upgrade -m upgrade -n 0 -q --tb=short
 
@@ -121,10 +101,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v7
-      - name: Install dependencies
-        run: uv sync --extra dev
+      - name: Set up
+        uses: ./.github/actions/setup
       - name: pytest
         run: >-
           uv run pytest -q --tb=short

@@ -89,20 +89,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v7
-
-      - name: Install dependencies
-        run: uv sync --extra dev
-
-      # Cache HuggingFace models (sentence-transformers + cross-encoder).
-      # Key tracks config.py so a model name change invalidates the cache.
-      - name: Cache HuggingFace models
-        uses: actions/cache@v6
+      - name: Set up
+        uses: ./.github/actions/setup
         with:
-          path: ~/.cache/huggingface
-          key: hf-models-${{ hashFiles('myelin/config.py') }}
-          restore-keys: hf-models-
+          models: true
 
       # Cache LongMemEval data. Key tracks the download script so a source
       # change forces a fresh download.
@@ -159,11 +149,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v7
-
-      - name: Install dependencies
-        run: uv sync --extra dev
+      - name: Set up
+        uses: ./.github/actions/setup
 
       - name: Download shard results
         uses: actions/download-artifact@v8

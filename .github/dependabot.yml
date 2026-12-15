@@ -14,7 +14,8 @@ updates:
         update-types: ["minor", "patch"]
 
   - package-ecosystem: "github-actions"
-    directory: "/"
+    # The workflows, and the set-up action they share.
+    directories: ["/", "/.github/actions/setup"]
     schedule:
       interval: "weekly"
     commit-message:
