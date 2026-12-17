@@ -2,42 +2,49 @@
 
 What comes next and what is open. Finished work is in `CHANGELOG.md` and `git log`, and the measurements behind a decision are in the PR that made it. Working rules: `.claude/CLAUDE.md` and `CONTRIBUTING.md`.
 
-## Where things stand (15 Dec 2026)
+## Where things stand (17 Dec 2026)
 
 - **Released:** 0.8.0 (7 Dec 2026).
 - **On `main`, not yet released:** six fixes (`github-import --incremental` #142, the Obsidian round trip #144, agent namespaces through the file formats #145, note headers #146, a call that waits for another process says so #160, a path that cannot be used says so #161), the README's benchmark claims and numbers (#157, #163), and refactors without a change in behaviour.
-- **Open branch:** `chore/trim-plan-and-rules` (this file and `.claude/CLAUDE.md` cut down).
+- **Open branches:** `chore/trim-plan-and-rules` (this file and `.claude/CLAUDE.md` cut down), `ci/shared-setup` (the jobs share one set-up step).
+- **Waiting for the maintainer:** which mechanisms leave recall (see the next section).
 
 ## What is shown about the product
 
-LongMemEval_S, 500 questions, each system returning its best chunk of five different sessions (14 Dec 2026, one run, on the questions the ranking was tuned on):
+First result right / an answer in the top five. Every configuration returns its best chunk of five different sessions or documents (15 to 17 Dec 2026, one run each, scratch scripts kept in the git-ignored `benchmarks/external/ablation/`):
 
-| | first result right | any answer session in five | every answer session in five |
-|---|---|---|---|
-| Plain embedding search | 430 | 488 | 434 |
-| Plain search, its best 120 chunks re-ordered by the cross-encoder | 473 | 496 | 464 |
-| Myelin | 470 | 497 | 462 |
+| | LongMemEval_S, 54 | LongMemEval_M, 54 | LoCoMo, 302 | Forum duplicates, 300 | Production scenario, 37 |
+|---|---|---|---|---|---|
+| Plain embedding search | 46 / 53 | 34 / 47 | 130 / 239 | 86 / 161 | 32 / 34 |
+| Plain search, re-ordered by the cross-encoder | 51 / 53 | 42 / 49 | 213 / 285 | 112 / 170 | 33 / 35 |
+| Myelin | 51 / 54 | 42 / 49 | 212 / 285 | 102 / 162 | 34 / 36 |
 
-- The README's figure is the middle column, the lenient one: 324 of the 500 questions need two to six sessions, and plain search already scores 97.6% on it.
-- A wide candidate pool, the cross-encoder and one result per session match the whole pipeline here. The summaries, the dates, the entity graph and the context boosts show no effect on this dataset; LongMemEval asks nothing about "last week", scopes, agents or pins, so they are unproven, not shown useless.
+LongMemEval_M has about 470 sessions (1.2M tokens) a question. The forum set is CQADupStack "programmers": 32,171 posts stored on disk through `store()`, 300 of its 876 queries. On all 500 LongMemEval_S questions the rows are 430 / 488, 473 / 496 and 470 / 497.
+
+- **The cross-encoder is what works.** Taking it out of the pipeline costs 6, 81 and 20 first results on LongMemEval_S, LoCoMo and the forum set.
+- **Nothing else shows an effect** beyond what two identical runs differ by (one to four questions), switched off one at a time: query variants, summaries, the entity graph's part in ranking, the topic and speaker boosts, session aggregation. The one exception is the date boost, which answers two of the scenario's four "last week" questions.
+- **On the forum set those mechanisms cost accuracy and time:** plain search with the cross-encoder is right at the first result on 16 queries where the pipeline is not, and wrong on 6; query variants double the time of a recall.
+- **Recall is slow on memories of forum-post size:** 8.6 s with the cross-encoder alone, 16.6 s for the pipeline, 0.2 s for plain search (8 CPU threads). Storing manages 3.3 posts a second with the embeddings already made, and the directory is 900 MB.
+- **There is headroom to test an idea against:** a duplicate comes first for 37% of the forum queries at best, and LongMemEval_M's first result is right for 42 of 54.
+- Not tested: the co-access boost, which needs a store with a history of use.
+- The README's LongMemEval figure is "an answer in the top five", the lenient one: 324 of the 500 questions need two to six sessions, and plain search already scores 97.6% on it.
 - Nothing can be compared with Mem0 or Zep: they publish answer accuracy, and their figures do not reproduce in independent runs.
-- The product is weakest where it is used: short notes asked about in other words score 70% top-1 in the production scenario, which has 37 questions.
-- Not measured: more than 1,000 memories, and cost or latency next to anyone else.
 - The product is not distinct as a category (Basic Memory, mcp-memory-service and MemPalace are local and need no LLM either). A position that could be defended once shown: the most accurate memory that needs no LLM and no network, with numbers anyone can reproduce.
 
 ## Order of work
 
-1. **Evidence, at the cost of machine time.** No new checks, fixes or features come first unless something breaks.
-   1. Ablations on the production scenario and LoCoMo: plain search, plain search with the cross-encoder, the whole pipeline, then each mechanism switched off. This decides which mechanisms stay.
+1. **Decision, the maintainer's: which mechanisms leave recall.** Candidates on the evidence above: query variants, summaries, the topic and speaker boosts, session aggregation and the entity graph's part in ranking (the graph stays as a view). Each removal is its own PR through the gate.
+2. **Evidence still to get, at the cost of machine time.**
+   1. ConvoMem (facts that change, facts that have to be connected), scored on the conversations returned, so without an LLM: five personas running since 17 Dec.
    2. A benchmark of the real use: many more than 37 questions on short notes asked in other words, with a fact that changed and "last week" among them.
-   3. Data no context window holds: LongMemEval_M (500 sessions a question, already downloaded), then BEAM or MemoryAgentBench after reading them.
-   4. Size and cost: 10,000 and 50,000 memories, latency on a directory on disk.
-   5. The neighbours in the same harness: plain ChromaDB, mcp-memory-service, Basic Memory, MemPalace.
-2. **Decisions, the maintainer's, with those results:** which mechanisms are removed; which angle a report takes (memory without an LLM in the loop; what actually helps retrieval; measuring memory honestly); whether to pay for an answer-accuracy run with a hosted model (about 1M input tokens for LongMemEval, 4M for LoCoMo), which is needed only to stand next to Mem0 and Zep.
-3. **Features, chosen then.** Candidates: provenance, changing and forgetting a memory, recall of short notes.
-4. **Write** a technical report. A "better than" claim only if 1.5 and an answer-accuracy run support it.
+   3. BEAM or MemoryAgentBench, after reading them; both are judged by an LLM.
+   4. The neighbours in the same harness: plain ChromaDB, mcp-memory-service, Basic Memory, MemPalace.
+3. **A new mechanism is tried one at a time** against the sets with headroom (LongMemEval_M, the forum set, ConvoMem): completing a memory from a part of it, then a new value replacing an old one. It stays only if it shows there.
+4. **Speed:** a recall with the cross-encoder in under a second on forum-sized memories, and a faster `store()`.
+5. **Other decisions, the maintainer's:** which angle a report takes; whether to pay for an answer-accuracy run with a hosted model (about 1M input tokens for LongMemEval, 4M for LoCoMo), which is needed only to stand next to Mem0 and Zep.
+6. **Write** a technical report. A "better than" claim only if 2.4 and an answer-accuracy run support it.
 
-What the current benchmarks do not show, to keep in mind while doing 1: they count a hit among five results and not the first result or the tokens returned; a LongMemEval_S haystack (about 122,000 tokens) fits in a context window; neither dataset has short notes; neither tests that an old value stays away after an update.
+Still not shown by any of this: the tokens returned; short notes at scale; that an old value stays away after an update.
 
 ## Open items
 
@@ -50,7 +57,7 @@ Each is its own PR when its time comes. None is scheduled before the evidence ab
 - Two runs of the same code can differ by a question (one result's score moved from 0.499 to 0.552 between identical runs). The release gate has nine questions a type and five types at 100%, so one lost question fails it: if that happens without cause, it needs more questions per type.
 - LoCoMo has no embedding cache; it is half of the gate's 75 minutes.
 - The cross-encoder is faster in batches of 8 on long passages (3.6 s against 4.3 s for 120); a `perf:` change once it is measured on short memories.
-- Summarising costs a store about 16 ms a chunk, and a short chunk's summary is nearly the chunk again: part of the ablation's question.
+- A conversation with short turns is stored as a chunk a message: a ConvoMem conversation of 7,000 characters becomes 42 chunks of 160 characters (median), each with a summary. `chunk_conversation` skips its topic-shift boundary for named speakers only.
 
 **Several processes on one data directory**
 - `myelin reindex` holds the turn while it embeds (a minute per 5,000 short memories); other processes give up after 60 seconds.
@@ -69,7 +76,7 @@ Each is its own PR when its time comes. None is scheduled before the evidence ab
 - Short notes asked about in other words: 70% top-1, 90% top-5. Three questions still miss; left to try are a larger `neocortex_min_spread` and a reranker trained on short passages. Lowering the cross-encoder's weight fails the gate.
 - Inline constants (`n * 3`, `min_weight=0.3`, `alpha * 0.5`, `0.1 * r_boost`, `top_n`) should be settings; the ablation needs the switches.
 - A recalled chunk can begin in the middle of a word, because the overlap starts at a character count.
-- Entity graph: "VS Code Bridge Mode" becomes `code bridge mode`, headings become entities, two-letter acronyms are noisy. Wait for the ablation before working on it.
+- Entity graph: "VS Code Bridge Mode" becomes `code bridge mode`, headings become entities, two-letter acronyms are noisy. It has no effect on ranking in the ablation, so this matters for the view only.
 
 **Secrets and personal data**
 - Known limits: a credential cut by a chunk boundary; `tags`, `source`, `scope` and hand-made relations are not scanned; exports are written as stored; overwritten text can remain in the SQLite files.
