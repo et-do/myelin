@@ -1,0 +1,70 @@
+name: Weekly
+
+# Two jobs that follow the calendar, not the commits.  Neither blocks a merge;
+# look at them in the Actions tab when cutting a release.  Run by hand with
+# "Run workflow", for instance on a branch that edits dependency ranges.
+
+on:
+  schedule:
+    - cron: "0 5 * * 1" # Mondays 05:00 UTC
+  workflow_dispatch:
+
+concurrency:
+  group: weekly-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+permissions:
+  contents: read
+
+jobs:
+  # CI installs from uv.lock; users install the newest versions the ranges in
+  # pyproject.toml allow.  This job tests that second set, so an upstream
+  # release that breaks Myelin shows up here instead of in a user's terminal.
+  latest-deps:
+    name: Tests against newest allowed deps
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+      - name: Install newest allowed versions (ignores uv.lock pins)
+        run: uv sync --upgrade --extra dev
+      - name: Show resolved versions
+        run: uv pip list
+      - name: CLI starts
+        run: uv run myelin status
+        env:
+          MYELIN_DATA_DIR: ${{ runner.temp }}/myelin
+      - name: pytest
+        run: uv run pytest -q --tb=short
+
+  # Store and recall timings, kept as an artifact to compare over time.
+  latency:
+    name: Latency benchmarks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up
+        uses: ./.github/actions/setup
+        with:
+          models: true
+      - name: Run latency benchmarks
+        run: |
+          mkdir -p benchmarks/perf
+          uv run pytest tests/benchmarks/test_latency.py \
+            -p no:xdist \
+            --override-ini="addopts=" \
+            -m "not slow" \
+            --benchmark-json=benchmarks/perf/latest.json \
+            -q
+      - name: Upload benchmark results
+        uses: actions/upload-artifact@v7
+        with:
+          name: benchmark-results-${{ github.run_id }}
+          path: benchmarks/perf/latest.json
+          retention-days: 90
